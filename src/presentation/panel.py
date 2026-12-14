@@ -3,6 +3,7 @@
 import time
 from pathlib import Path
 
+from core import APP_NAME
 from core.contracts import Analysis, Window
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QIcon
@@ -61,7 +62,7 @@ class Panel(QWidget):
 
     def __init__(self, engine_label: str):
         super().__init__()
-        self.setWindowTitle("听风日麻 · 雀魂提示")
+        self.setWindowTitle(f"{APP_NAME} · 雀魂提示")
         icon = QIcon(str(Path(__file__).with_name("icon.svg")))
         self.setWindowIcon(icon)
         self.setStyleSheet(STYLE)
@@ -73,7 +74,7 @@ class Panel(QWidget):
         logo = label("")
         logo.setPixmap(icon.pixmap(36, 36))
         header.addWidget(logo)
-        header.addWidget(label("听风日麻", "brand"))
+        header.addWidget(label(APP_NAME, "brand"))
         header.addStretch()
         self.rate = label("雀魂实战  ·  仅提示", "rate")
         header.addWidget(self.rate)

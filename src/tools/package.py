@@ -25,6 +25,10 @@ DOCS = (
     "立直提示示例.png",
     "碰杠提示示例.png",
     "三家牌河校正对比.png",
+    "docs/architecture.png",
+    "docs/board.png",
+    "docs/engine.png",
+    "docs/sequence.png",
 )
 MODS = {
     "core",
@@ -53,6 +57,7 @@ def validation_files():
             "features.py",
             "replay.py",
             "sequences.py",
+            "inspect_frame.py",
             "verify.py",
             "reference/LICENSE",
         )
@@ -111,7 +116,7 @@ def main():
         [sys.executable, "-B", "-E", "validation/verify.py", "--full"], cwd=BASE, check=True
     )
     paths = files()
-    out = BASE / "dist" / "听风日麻-Windows.zip"
+    out = BASE / "dist" / "majsoul_assit-windows.zip"
     out.parent.mkdir(exist_ok=True)
     tmp = out.with_suffix(".zip.tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:

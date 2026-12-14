@@ -73,7 +73,7 @@ def winds():
 def check_features():
     expected = {"action": buttons(), "wind": winds(), "win": descriptors(DATA / "reference")}
     for name, arrays in expected.items():
-        file = DATA.parent / "RiichiLab" / "recognition" / (name + "_features.npz")
+        file = DATA.parent / "src" / "recognition" / (name + "_features.npz")
         with np.load(file, allow_pickle=False) as supplied:
             if set(supplied.files) != set(arrays):
                 raise ValueError(file)

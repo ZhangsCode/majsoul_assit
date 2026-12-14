@@ -5,12 +5,24 @@
 ## 从项目根目录运行
 
 ```powershell
-python -m pip install -r RiichiLab\requirements.txt
+python -m pip install -r src\requirements.txt
 python -B -E validation\verify.py
 python -B -E validation\verify.py --full
 ```
 
 默认流程检查 [25 张图片的 SHA-256](sha256.json)、全桌头像区域的覆盖、PNG 元数据、参考特征、计分盘、4 张合成牌桌的三种编码，以及两个引擎在原分辨率下的结果。`--full` 还会测试缩放、重绘、遮挡、来牌历史、不同牌面的悬停、多步操作和合成的和牌场景。检查失败会返回非零状态。
+
+## 逐帧调试
+
+[inspect_frame.py](inspect_frame.py) 在项目根目录执行。下面三行分别检查识别、指定引擎的建议和标记绘制。只接受下表中的六个完整牌桌名称，特写由 `verify.py` 单独验证。
+
+```powershell
+python -B -E validation\inspect_frame.py chi --state-only
+python -B -E validation\inspect_frame.py riichi --engine kobalab
+python -B -E validation\inspect_frame.py chi --engine rules --render local\chi.png
+```
+
+`--state-only` 不启动引擎，输出 `state`。指定引擎时额外输出配置名和校验后的 `advice`。`--render` 在内存中合成推荐标记，按显式路径创建新的 PNG，不覆盖已有图片。离屏文字使用 Windows 的中文字体。若没有生成建议，请先核对输出数据及引擎状态。
 
 ## 实拍样本与预期结果
 
@@ -34,12 +46,13 @@ python -B -E validation\verify.py --full
 
 | 文件 | 用途 |
 |---|---|
+| [inspect_frame.py](inspect_frame.py) | 检查一张截图的识别、决策和提示，不启用控制器 |
 | [data.py](data.py) | 读取本地 PNG，校验摘要、元数据和匿名化区域 |
 | [features.py](features.py) | 由实拍样本、[参考按钮](reference) 在内存中重新提取操作、风位及和牌特征，并逐数组比对 |
 | [replay.py](replay.py) | 读图、识别、策略、提示层重绘及再次识别。检查亮框缺失和跨帧超时 |
 | [sequences.py](sequences.py) | 由实拍画面生成选吃组合、副露后舍牌、立直选牌及和牌等过渡帧。通过测试指针复核按下与抬起 |
 | [局部图与合成材料](details) | 万子数字、三家牌河、风位、面板、四张合成手牌等固定输入与人工核对图 |
-| [应用层测试](../RiichiLab/tests) | 固定牌形、计分、规则、子进程协议、急停、窗口切换与点击计划 |
+| [应用层测试](../src/tests) | 固定牌形、计分、规则、子进程协议、急停、窗口切换与点击计划 |
 
 完整流程包含 96 次截图分析、240 帧多步行为检查、108 次 Qt 模拟点击、12 种合成和牌按钮场景、37 种牌的普通和变色抬牌，以及 936 次换牌拒绝检查。后续菜单和和牌按钮通过合成图验证，未向真实游戏发送鼠标事件。
 

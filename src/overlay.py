@@ -6,6 +6,8 @@ import os
 import sys
 from pathlib import Path
 
+from core import APP_NAME
+
 
 def build_pipeline(config):
     from core.pipeline import Pipeline
@@ -16,11 +18,11 @@ def build_pipeline(config):
 
 
 def run():
-    args = argparse.ArgumentParser(description="听风日麻 · 雀魂实战提示")
+    args = argparse.ArgumentParser(description=f"{APP_NAME} · 雀魂麻将识别、决策、提示与控制")
     args.add_argument(
         "--version",
         action="version",
-        version="majsoul_assit " + Path(__file__).with_name("VERSION").read_text("ascii").strip(),
+        version=APP_NAME + " " + Path(__file__).with_name("VERSION").read_text("ascii").strip(),
     )
     args.add_argument("--minimized", action="store_true", help="最小化到任务栏")
     args.add_argument("--engine", help="临时选用 engines.json 中的一个引擎")
@@ -42,11 +44,12 @@ def run():
 
     QApplication.setAttribute(Qt.AA_DisableHighDpiScaling, True)
     app = QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
     kernel = ctypes.windll.kernel32
     kernel.CreateMutexW.restype = ctypes.c_void_p
-    mutex = kernel.CreateMutexW(None, False, r"Local\TingFengBoardDisplay2026")
+    mutex = kernel.CreateMutexW(None, False, rf"Local\{APP_NAME}_desktop")
     if mutex and kernel.GetLastError() == 183:
-        QMessageBox.information(None, "听风日麻", "提示已在运行，请从任务栏切换到听风日麻。")
+        QMessageBox.information(None, APP_NAME, f"{APP_NAME} 已在运行，请从任务栏切换到助手面板。")
         return 0
     try:
         config = load_config(options.engine)
@@ -66,7 +69,7 @@ def run():
             panel.show()
         session.start()
     except Exception as exc:
-        QMessageBox.critical(None, "听风日麻", str(exc))
+        QMessageBox.critical(None, APP_NAME, str(exc))
         return 1
     return app.exec_()
 

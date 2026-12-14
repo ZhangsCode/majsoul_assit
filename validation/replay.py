@@ -1,8 +1,11 @@
 """Offline state, decision and repaint checks on the reviewed game screenshots."""
 
+import os
+from pathlib import Path
+
 import cv2
 import numpy as np
-from PyQt5.QtGui import QImage, QPainter
+from PyQt5.QtGui import QFontDatabase, QImage, QPainter
 
 from data import CASES, DATA, frame, read, resize
 from presentation.markers import paint
@@ -10,6 +13,17 @@ from presentation.text import view_data
 from recognition.table import recognize_frame
 from recognition.winds import read_winds
 from test_recognition import tile
+
+
+def load_fonts():
+    """Offscreen Qt on Windows can have an empty system font database."""
+    if "Microsoft YaHei UI" not in QFontDatabase().families():
+        folder = Path(os.environ["WINDIR"]) / "Fonts"
+        for face in ("msyh.ttc", "msyhbd.ttc", "simsun.ttc", "simhei.ttf"):
+            if (folder / face).is_file():
+                QFontDatabase.addApplicationFont(str(folder / face))
+    if not QFontDatabase().families():
+        raise RuntimeError("离屏预览需要 Windows 中文字体，请安装微软雅黑或宋体。")
 
 
 def render(image, item):
@@ -133,7 +147,15 @@ def replay(pipe, profile, full):
                     check_values(case["board"], result.observation.board.to_wire(), where)
                 check_values(case["advice"], item, where)
                 if full and width in (1280, 1920):
-                    _, repainted = run(render(image, item), 1.9)
+                    annotated = render(image, item)
+                    if name == "chi" and width == 1920:
+                        # The real top line includes a gold recommendation and a pale reason.
+                        top = annotated[:28, 550:1370]
+                        b, g, r = cv2.split(top)
+                        assert (
+                            np.count_nonzero((r > 210) & (g > 150) & (b < 135)) > 80
+                        ), "Missing caption"
+                    _, repainted = run(annotated, 1.9)
                     for key in (
                         "action",
                         "indices",

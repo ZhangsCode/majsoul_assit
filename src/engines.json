@@ -2,7 +2,7 @@
   "active": "rules",
   "engines": {
     "rules": {
-      "label": "听风规则",
+      "label": "日麻规则",
       "command": ["{node}", "decision/worker.js", "rules"],
       "timeoutMs": 700
     },

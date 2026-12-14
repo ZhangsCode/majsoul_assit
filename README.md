@@ -1,64 +1,221 @@
-# 听风日麻 · majsoul_assit
+# majsoul_assit
 
-面向 Windows 上 Steam 版雀魂中文四人牌桌的本地日麻学习助手。它读取前台游戏画面，在桌面上标出建议操作，并显示进张、宝牌、牌型与风险提示。
+**majsoul_assit 是一款面向雀魂麻将（Mahjong Soul）的模块化游戏助手。** 它从游戏画面识别牌局，由本地引擎给出决策，再将建议标到牌桌上。按需启用控制模块后，助手可用鼠标完成打牌。**识别、决策、提示、控制四个模块都可以单独替换。**
 
-[下载 Windows 版](https://github.com/ZhangsCode/majsoul_assit/releases/latest)　·　[使用说明](使用说明.md)　·　[开发文档](开发文档.md)　·　[截图与回归测试](validation/README.md)　·　[更新记录](CHANGELOG.md)
+内置实现只通过前台可见画面和 Windows 标准鼠标输入与游戏交互。无需登录助手、配置代理或接入游戏私有接口，不读取游戏内存，不拦截网络通信，不向客户端注入代码。
 
-![立直建议示例，打五万听三索，保留三色同顺](立直提示示例.png)
+[下载 Windows 版](https://github.com/ZhangsCode/majsoul_assit/releases/latest)　·　[安装与启动](#安装与启动)　·　[替换决策引擎](#替换决策引擎)　·　[开发指南](开发文档.md)　·　[验证集](validation/README.md)　·　[更新记录](CHANGELOG.md)
 
-**默认仅显示建议。** 可选的「自动打牌」会移动真实鼠标，启用后按 **F8** 或切出游戏即可接管。请遵守平台规则，仅在允许的环境中使用。自动化操作有误点、超时和账号风险。本项目与雀魂运营方无隶属关系。
+![实拍回放。上家打四万时，金色箭头指向吃牌按钮和手里的二万、三万，建议吃后打七索](吃牌提示示例.png)
 
-## 快速开始
+上图取自 [一张真实牌桌截图](validation/frames/chi.png)。上家打出四万，手里有二、三、五、五、六、七万，可以组成多种顺子。引擎建议用二万、三万吃，随后打七索。这样可以留下五五六七万、四筒刻子和二三四索，听五万、八万，两种牌共 6 张未见。下面用这一帧说明四个模块如何协作。
 
-需要 Windows x64、Python 3.10 或更高版本和 Node.js 22 或更高版本。推荐使用 Python 3.12，并安装 Windows 中文 OCR 语言包。可从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases) 下载压缩包并解压，或在 PowerShell 中克隆本项目。
+> **默认仅提示。** 勾选「自动打牌」后程序会移动真实鼠标，按 **F8** 或切出游戏即可接管。画面识别和自动操作仍可能违反平台规则，请仅在允许的环境中使用。当前主要适配 Windows 上 Steam 版中文四人桌。
+
+## 软件架构
+
+![识别模块把牌局送入决策引擎，屏幕坐标留在本地。校验后的建议分别交给提示和可选的控制模块](docs/architecture.png)
+
+[桌面入口](src/overlay.py) 负责组装模块，[Session](src/desktop/session.py) 管理前台窗口、采样和结果时效，[Pipeline](src/core/pipeline.py) 执行一次识别与决策。接口集中在 [core/contracts.py](src/core/contracts.py)。
+
+| 模块 | 接口与当前实现 | 输入和输出 | 替换时需要保留的约定 |
+|---|---|---|---|
+| 识别 | `Recognizer` · [TableReader](src/recognition/reader.py) | 一帧图像 → `Observation` | 手牌与位置逐张对齐，风位不明时保留空值 |
+| 决策 | `DecisionEngine` · [JsonEngine](src/decision/engine.py) | `Board` → 动作、牌序、理由 | 只按牌局决策，索引保持屏幕顺序 |
+| 提示 | `Presenter` · [Panel](src/presentation/panel.py) 和 [Markers](src/presentation/markers.py) | 窗口区域和 `Analysis` → 面板、箭头 | 切出或结果过期时清除旧标记 |
+| 控制 | `Controller` · [Autoplay](src/desktop/autoplay.py) | 已校验的建议、位置和新画面 → 逐步操作 | 明确启用，支持急停，先核对上一步是否生效 |
+
+一次识别会生成两份用途不同的数据。`Board` 记录手牌、牌河、风位、指示牌等可见牌局，`Layout` 保存本帧的牌框、按钮位置、可选状态和组合菜单。发送给外部引擎的请求中只含 `Board` 的协议字段。引擎不能用回复中的坐标指定鼠标落点。
+
+更换引擎只需配置本地程序和协议适配器。更换识别、提示或控制的实现，需要在 Python 入口重新组装对应对象。只需要推荐时可省略控制器，`Session` 的 `player` 参数默认为空。
+
+## 安装与启动
+
+| 环境 | 要求 |
+|---|---|
+| 操作系统 | Windows x64，建议把完整游戏窗口放在同一台显示器内 |
+| Python | 3.10 及以上，推荐 3.12。依赖见 [requirements.txt](src/requirements.txt) |
+| Node.js | 22 及以上。两个内置策略均由本地 Node.js 子进程运行 |
+| 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
+
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases) 完整解压后，在项目根目录打开 PowerShell。使用 Git 获取源码时先运行以下两行。
 
 ```powershell
 git clone https://github.com/ZhangsCode/majsoul_assit.git
 Set-Location .\majsoul_assit
 ```
 
-在项目根目录创建独立环境并运行。下面的命令无需激活虚拟环境。
+创建独立环境，检查版本，先用仓库内的截图试运行。
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r .\RiichiLab\requirements.txt
-.\.venv\Scripts\python.exe -B -E .\RiichiLab\overlay.py --version
-.\.venv\Scripts\python.exe -B -E .\RiichiLab\overlay.py
+$py = ".\.venv\Scripts\python.exe"
+& $py -m pip install -r .\src\requirements.txt
+node --version
+& $py -B -E .\src\overlay.py --version
+& $py -B -E .\validation\inspect_frame.py chi --engine rules
 ```
 
-以后可双击 [启动雀魂置顶提示.cmd](启动雀魂置顶提示.cmd)。切回游戏时保持牌桌完整可见。程序默认每秒采样一次，不读取游戏内存、拦截通信或保存对局截图。缺少中文 OCR 时会尝试字形和模板匹配。
-
-## 从画面到建议
-
-| 模块 | 入口 | 负责的工作 |
-|---|---|---|
-| 识别 | [TableReader](RiichiLab/recognition/reader.py) | 定位手牌、牌河、副露、指示牌、风位和操作按钮 |
-| 决策 | [JsonEngine](RiichiLab/decision/engine.py) | 按 JSON Lines v1 协议调用引擎，返回动作、牌序与理由 |
-| 提示 | [Panel](RiichiLab/presentation/panel.py) · [Markers](RiichiLab/presentation/markers.py) | 展示理由，在动作和牌面上画穿透鼠标的标记 |
-| 可选执行 | [Planner](RiichiLab/execution/planner.py) · [Autoplay](RiichiLab/desktop/autoplay.py) | 检查两帧一致性、前台状态与落点，分步处理鸣牌、杠和立直 |
-
-[共享接口](RiichiLab/core/contracts.py) 将牌局信息与屏幕坐标分开。默认使用「听风规则」，也可用 `--engine kobalab` 临时切换普通门清舍牌的评估引擎。增加本地模型可参考 [引擎配置](RiichiLab/engines.json) 和 [最小适配器](RiichiLab/examples/adapter.py)。截图无法提供完整对局历史，策略不保证全局最优。
-
-## 不开游戏也能验证
-
-在已安装依赖的环境下，从项目根目录运行。若已使用上面的虚拟环境，将 `python` 换成 `.\.venv\Scripts\python.exe`。
+输出中应包含 `"action": "吃"`、`"indices": [0, 1]` 和 `"followTile": "7s"`。启动桌面助手时运行下一行，或双击 [启动雀魂置顶提示.cmd](启动雀魂置顶提示.cmd)。下文的 `$py` 沿用上面的 PowerShell 变量。
 
 ```powershell
-python -B -E RiichiLab\verify.py
-python -B -E validation\verify.py
-python -B -E validation\verify.py --full
+& $py -B -E .\src\overlay.py
 ```
 
-第一条运行单元测试和策略测试。第二条检查素材完整性、按钮与风位特征、合成牌桌，以及两套引擎对真实截图的判断。第三条增加多分辨率、遮挡、跨帧和模拟点击检查。测试不对游戏发送输入。
+## 识别牌桌
 
-| 在画面里核对 | 可复现的输入与输出 |
+![实拍牌桌上的五个识别区。左上为宝牌指示牌，中央为计分盘与来牌，右下为操作区，底部为手牌](docs/board.png)
+
+图中彩框是说明标注。实际采样只取前台游戏窗口的可见客户区，排除标题栏。截图以 BGR 像素数组交给识别模块。程序核对窗口标题、进程名和客户区位置，切出、最小化或暂停时停止采集。正常运行期间不会把牌桌画面写入磁盘。
+
+| 关注点 | 如何读取 | 对决策的影响 |
+|---|---|---|
+| 手牌和副露 | [轮廓与模板匹配](src/recognition/tiles.py) 区分 34 种普通牌和 3 种赤五。[副露识别](src/recognition/melds.py) 处理横牌、暗杠牌背和加杠叠牌 | 暗手张数加三倍副露组数应为 13 或 14。自家副露不可靠时暂停决策 |
+| 场风与自风 | [计分盘识别](src/recognition/winds.py) 先定位「局」字，再结合庄家标记与四角字形判断 | 每帧重新读取。风位未知时显示问号，控制模块等待 |
+| 宝牌 | [左上角取样](src/recognition/table.py) 读取翻开的指示牌，由引擎换算实际宝牌 | 本例二索指示三索。西指示北，北指示东。赤五另计 |
+| 吃碰杠等操作 | [本地 OCR 与图像特征](src/recognition/actions.py) 共同识别按钮，[组合识别](src/recognition/choices.py) 读取第二层选牌 | 图像证据不足时可以显示信息，但不会据此点击 |
+| 来牌与来源 | [来牌跟踪](src/recognition/tracking.py) 优先检查亮框，必要时比较连续牌河变化 | 无法确认谁打了哪张牌时，暂停相关鸣牌建议 |
+
+### 侧家和对家的牌怎样转正
+
+牌河中的牌存在旋转和透视变形。识别器根据牌桌位置估算倾斜，对局部四边形做近似透视校正，再按座位旋转并匹配模板。远端万子会额外核对上半部数字。下图展示 [同一帧](validation/frames/pass-2m.png) 的三个取样区域。
+
+![对家牌面旋转 180 度后读为二万，左侧上家逆时针旋转 90 度读为一索，右侧下家顺时针旋转 90 度读为八万](三家牌河校正对比.png)
+
+### 从一张图查看结构化结果
+
+```powershell
+& $py -B -E .\validation\inspect_frame.py chi --state-only
+& $py -B -E .\validation\inspect_frame.py chi --engine rules --render .\local\chi.png
+```
+
+第一行只运行识别。第二行再运行引擎，使用与桌面相同的绘制代码导出标记图，已有同名文件时需换一个文件名。两个命令都不采集桌面或发送鼠标输入。可将 `chi` 改为 `riichi`、`pass-2m`、`north-dora`、`decline-kan` 或 `meld-wait`。
+
+## 决策与提示
+
+默认引擎比较向听数、有效进张、振听、役种、宝牌和对手立直风险。进张张数从可见信息估算，未见牌可能位于他家手中或王牌中。规则无法还原所有牌局事件，也不保证整场最优。
+
+### 什么时候跳过
+
+![对家打二万的亮框与建议跳过的金色箭头](来牌识别示例.png)
+
+绿色亮框由游戏显示，指出最新弃牌。金色箭头由助手绘制，指出建议操作。这个例子已确认对家打出二万，碰后不能降低向听数，所以明确建议跳过。「没看清谁刚出了牌」表示证据不足，此时不作相同推断。
+
+### 为什么保留四张九筒
+
+![西指示北时建议跳过碰六索。持有四张九筒时，当前规则选择跳过暗杠并打二索](碰杠提示示例.png)
+
+[暗杠案例](validation/frames/decline-kan.png) 中，杠后按可见牌估计会少一张进张，保留九筒还可参与顺子。当前规则未完整模拟岭上补摸与新宝牌对全桌的影响，这条建议只适用于图中局面。
+
+### 立直时选哪一张
+
+![立直打五万后，二三四万、二三四筒和二三四索可以组成三色同顺](立直提示示例.png)
+
+[立直案例](validation/frames/riichi.png) 中，打二万和五万都听三索。打五万可以保留三色同顺的 2 番。顶栏给出理由，手牌上方标出选择，立直按钮上方标出操作顺序的第一步。
+
+## 控制与接管
+
+| 仅提示 | 启用自动打牌后 |
+|:---:|:---:|
+| ![仅提示模式的面板，自动打牌未选中](界面预览.png) | ![启用控制后，等待返回雀魂的面板](validation/details/panel-auto.png) |
+
+勾选 **自动打牌** 后，在 45 秒内切回雀魂。程序需成功注册 **F8** 才会启用控制。按 F8、切出游戏、移动或缩放窗口、暂停或退出时停止控制。再次启动时始终回到仅提示模式。
+
+![吃牌控制流程，先点吃，再确认消耗组合，最后重新定位七索。后两帧为合成验证画面](docs/sequence.png)
+
+在开头的例子中，七索原来是第 13 张手牌。吃牌消耗两张牌后，七索出现在第 11 张。控制器会核对新增副露与剩余手牌，再从新画面找到七索。若只出现一个合法组合且游戏直接完成吃牌，控制器可以跳过中间菜单，继续核对新牌面。
+
+| 阶段 | 当前实现 |
 |---|---|
-| 上家打四万时，为什么建议吃后打七索 | [原尺寸脱敏牌桌](validation/frames/chi.png) · [提示图](吃牌提示示例.png) |
-| 对家二万如何识别，什么时候放弃碰牌 | [来牌识别](来牌识别示例.png) · [牌河校正](三家牌河校正对比.png) |
-| 西指示北、手握四张九筒时如何决策 | [碰杠示例](碰杠提示示例.png) · [期望字段](validation/cases.json) |
+| 采样 | 仅提示约每 1 秒一次，自动模式约每 325 毫秒一次。上次分析未结束时跳过本次采样 |
+| 确认 | [Planner](src/execution/planner.py) 需要两帧一致，间隔为 140 至 1050 毫秒。一次只提出一个目标 |
+| 落点 | [图像复核](src/execution/visual.py) 检查手牌、按钮与计分盘。移动后等约 95 毫秒，再检查鼠标位置、前台窗口和画面，允许悬停抬牌 |
+| 点击 | 从采样至按下超过 680 毫秒时放弃本次输入。[WindowsPointer](src/desktop/pointer.py) 只对核对过的前台落点执行单击 |
+| 回读 | 等待新画面确认。普通动作超过约 4.5 秒仍未确认时提示手动接管。和牌后等下一局，不点击结算弹窗 |
 
-首版的完整样本与已知限制见 [验证说明](validation/README.md)。版本号保存在 [VERSION](RiichiLab/VERSION)。`python -B -E RiichiLab\tools\package.py` 会在测试通过后生成并逐项核对 Windows 压缩包。
+控制模块只处理牌桌上的舍牌、吃、碰、杠、立直、荣和、自摸和跳过等动作。选房、匹配、领奖和购买不在控制范围内。实战时应留意操作时间，误点无法撤销。
 
-## 许可证
+## 替换决策引擎
 
-原创代码和文档以 [MIT](LICENSE) 开源。识别模板、按钮参考、计分库和 PyQt5 等依赖保留各自的许可条件。对局截图中的第三方内容归相关权利人所有，详见 [授权与来源](THIRD_PARTY.md)。
+![引擎接口。Board 转换为 state，选定的本地引擎返回 advice，宿主校验动作并保留坐标控制权](docs/engine.png)
+
+### 切换内置策略
+
+[engines.json](src/engines.json) 中的 `active` 决定默认配置。临时切换可使用 `--engine`，无需修改配置文件。退出已有助手实例后再启动桌面程序。
+
+```powershell
+& $py -B -E .\validation\inspect_frame.py riichi --engine kobalab
+& $py -B -E .\src\overlay.py --engine kobalab
+```
+
+| 配置 | 实现范围 |
+|---|---|
+| [rules](src/decision/rules/policy.js) | 默认日麻规则，覆盖舍牌、鸣牌、立直、和牌、计分和立直风险 |
+| [kobalab](src/decision/kobalab.js) | 使用 `@kobalab/majiang-core` 独立评估普通门清舍牌。遇到操作按钮、副露、立直威胁等情况时委托给 `rules`，所以上面的立直样本应保持同样的建议 |
+
+### 用一手牌核对协议
+
+默认适配器通过标准输入输出传递 UTF-8 JSON Lines。每个请求和回复各占一行。以下请求来自开头的吃牌样本，回复保留了本例需要的字段。
+
+```json
+{"version":1,"id":1,"state":{"hand":"235567m444p2347s","melds":[],"concealedKan":[],"round":"E","seat":"W","rivers":["4z","6z","4z1m","1s4m"],"calls":["","","",""],"riichi":[false,false,false,false],"dora":"2s","actions":["吃","过"],"last":{"seat":3,"tile":"4m"},"warnings":[]}}
+```
+
+```json
+{"version":1,"id":1,"advice":{"ok":true,"action":"吃","indices":[0,1],"followTile":"7s","name":"二三四万","reason":"鸣后有役可听牌","shanten":0,"kinds":2,"total":6}}
+```
+
+- `m p s z` 分别是万、筒、索、字牌，赤五写成 `0m / 0p / 0s`。`indices` 从零计数，必须对应原始手牌顺序。
+- 四家顺序为自己、下家、对家、上家。`last.seat = 3` 表示上家。场风与自风使用 `E / S / W / N`，未知时为 `null`。
+- `ok: false` 表示本帧无法给出建议。`action: "过"` 则会在存在跳过按钮时产生明确的跳过建议。两种结果会影响不同的控制行为。
+- [校验层](src/core/validation.py) 检查动作、牌码、来牌、索引和基本牌形。引擎仍须负责策略与完整规则判断。包括超时、错误处理和各动作必填字段在内的契约见 [开发指南](开发文档.md)。
+
+### 以 MajsoulAI 的决策后端为例
+
+[747929791/MajsoulAI](https://github.com/747929791/MajsoulAI) 的项目说明将决策后端连接到 JianYangAI。若要尝试该策略，接入范围可限定为本地决策端，保留 majsoul_assit 自己的画面识别、提示和控制。**当前版本没有内置 MajsoulAI 或 JianYangAI，也不能把整个上游程序直接填进引擎配置。**
+
+1. 从 [最小适配器](src/examples/adapter.py) 开始，在 `decide(state)` 中把牌码、座次、风位、可选操作转换成目标后端接受的格式。
+2. 核对目标引擎是否依赖逐巡事件、分数、本场、供托等字段。截图快照可能跨过摸切或鸣牌，缺失必需信息时返回 `{"ok":false,"message":"缺少必要的牌局历史"}`。
+3. 把模型选出的动作映射回当前手牌的零起始索引。保留赤五与普通五的区别，吃碰时同时给出 `followTile`。
+4. 将适配器登记在 `engines.json` 的 `engines` 中。先用固定牌局和离线截图检查，再评估是否用于桌面提示。第三方程序以本机用户权限运行，接入前请核对源码、许可和数据去向。
+
+下面是可直接用于检查通信的示例配置。把 `example` 成员加入现有 `engines` 对象，保留两个内置配置和 `active`。示例只报告连接状态，接好策略后才会返回打牌建议。
+
+```json
+{
+  "example": {
+    "label": "本地适配器",
+    "command": ["{python}", "-B", "-E", "examples/adapter.py"],
+    "timeoutMs": 700
+  }
+}
+```
+
+```powershell
+& $py -B -E .\validation\inspect_frame.py chi --engine example
+```
+
+## 验证与故障定位
+
+```powershell
+& $py -B -E .\src\verify.py
+& $py -B -E .\validation\verify.py
+& $py -B -E .\validation\verify.py --full
+```
+
+| 想验证什么 | 从哪里开始 |
+|---|---|
+| 策略、动作合法性、替换接口与急停 | [应用和引擎测试](src/tests) |
+| 真实牌桌的手牌、风位与推荐结果 | [7 张脱敏样本](validation/frames) 和 [预期结果](validation/cases.json) |
+| 画面缩放、重绘后再识别及来牌超时 | [截图回放](validation/replay.py) |
+| 吃牌组合、立直、和牌及鼠标抬牌 | [多帧测试](validation/sequences.py) |
+
+完整回归覆盖 96 次截图分析、240 帧多步回放和 108 次 Qt 模拟点击。测试输入送到离屏组件，未向真实游戏发送测试点击。部分画面参与了特征提取，结果用于检查改动是否引入回退，不能换算成所有客户端的识别准确率。
+
+**没有提示** 时，先核对游戏在前台、牌桌完整可见，再看面板中的状态。**有建议但没点击** 时，检查 F8 是否可用、按钮和手牌是否遮挡、风位是否明确。**更换引擎后没有结果** 时，优先用 `inspect_frame.py` 核对当前配置和返回的错误信息。更多情况见 [使用说明](使用说明.md) 和 [验证说明](validation/README.md)。
+
+## 开源与依赖
+
+原创代码及文档采用 [MIT](LICENSE) 许可。牌面模板来自 [majsoul-vision](https://github.com/sdtafxy/majsoul-vision)，部分按钮参考来自 [majsoul_wrapper](https://github.com/747929791/majsoul_wrapper)，计分与牌效使用 [majiang-core](https://github.com/kobalab/majiang-core)。游戏画面和商标归相应权利人所有。PyQt5 等第三方组件有各自的使用和再分发条件，详见 [授权与来源](THIRD_PARTY.md)。
+
+本项目与游戏运营方无隶属或合作关系。

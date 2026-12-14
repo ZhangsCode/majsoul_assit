@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 from desktop.session import Session
 from presentation.panel import Panel
+from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QComboBox, QPushButton
 
 
@@ -41,6 +42,34 @@ class StubPipeline:
         self.closed = True
 
 
+class StubController(QObject):
+    """Drop-in controller. No native driver or pointer is constructed."""
+
+    changed = pyqtSignal(bool, str)
+    clicked = pyqtSignal(str, object)
+
+    def __init__(self):
+        super().__init__()
+        self.active = self.busy = False
+        self.events = []
+
+    def arm(self):
+        self.active = True
+        self.changed.emit(True, "ready")
+
+    def stop(self, reason=""):
+        self.active = self.busy = False
+        self.changed.emit(False, reason)
+
+    def review(self, rect):
+        if self.active and rect is None:
+            self.stop("window lost")
+
+    def process(self, rect, result, stamp, frame):
+        self.events.append((rect, stamp, frame.shape))
+        return result
+
+
 class TestSession(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -68,8 +97,35 @@ class TestSession(unittest.TestCase):
             time.sleep(0.002)
         self.assertFalse(self.s.pending)
 
+    def test_swap_controller_without_changing_pipeline_or_view(self):
+        player = StubController()
+        station = Session(
+            StubPipeline(),
+            self.view,
+            player=player,
+            locate=lambda: self.rect,
+            grab=self.s.grab,
+            clock=lambda: self.now,
+        )
+        self.addCleanup(station.close)
+        station.review()
+        station.set_automatic(True)
+        self.assertTrue(player.active)
+        result = Future()
+        result.set_result("checked analysis")
+        pic = station.grab(self.rect)
+        station.finish((station.epoch, self.now, self.rect, result, pic))
+        self.assertEqual(player.events, [(self.rect, self.now, pic.shape)])
+        self.assertEqual(self.view.items[-1], "checked analysis")
+        self.rect = None
+        station.review()
+        self.assertFalse(player.active)
+        self.assertFalse(self.view.visible)
+
     def test_gui_has_only_desktop_controls(self):
-        p = Panel("听风规则")
+        p = Panel("日麻规则")
+        self.assertEqual(p.windowTitle(), "majsoul_assit · 雀魂提示")
+        self.assertEqual(p.markers.windowTitle(), "majsoul_assit · 牌面标记")
         self.assertFalse(p.findChildren(QComboBox))
         self.assertEqual([b.text() for b in p.findChildren(QPushButton)], ["暂停提示", "退出"])
         p.pauseChanged.connect(self.s.set_paused)

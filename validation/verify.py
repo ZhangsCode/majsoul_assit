@@ -9,14 +9,14 @@ if not __debug__:
     raise SystemExit("Run verification without Python -O.")
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["QT_SCALE_FACTOR"] = "1"
-ROOT = Path(__file__).resolve().parents[1] / "RiichiLab"
+ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
 
 from data import check_assets
 from features import check_features
-from replay import check_inputs, replay
+from replay import load_fonts, check_inputs, replay
 from decision.engine import load_config
 from overlay import build_pipeline
 
@@ -34,6 +34,7 @@ def main():
     check_inputs()
     QApplication.setAttribute(Qt.AA_DisableHighDpiScaling, True)
     app = QApplication.instance() or QApplication([])
+    load_fonts()
     runs = frames = clicks = 0
     for profile in ("rules", "kobalab"):
         pipe = build_pipeline(load_config(profile))

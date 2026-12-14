@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Protocol
 
 if TYPE_CHECKING:
     from numpy import ndarray
@@ -148,3 +148,31 @@ class Pointer(Protocol):
     def aim(self, rect: Window, point: tuple[int, int]) -> bool: ...
     def click(self, rect: Window, point: tuple[int, int]) -> bool: ...
     def restore(self) -> None: ...
+
+
+class Event(Protocol):
+    """The part of a Qt signal that desktop composition uses."""
+
+    def connect(self, slot: Callable[..., Any]) -> Any: ...
+
+
+class Controller(Protocol):
+    """Optional execution module, injected into Session as player.
+
+    changed(bool, str) reports mode changes. clicked(str, Analysis) reports a
+    submitted action. process() may return a preview for the presenter.
+    """
+
+    changed: Event
+    clicked: Event
+
+    @property
+    def active(self) -> bool: ...
+
+    @property
+    def busy(self) -> bool: ...
+
+    def arm(self) -> None: ...
+    def stop(self, reason: str = ...) -> None: ...
+    def review(self, rect: Window | None) -> None: ...
+    def process(self, rect: Window, result: Analysis, stamp: float, frame: ndarray) -> Analysis: ...

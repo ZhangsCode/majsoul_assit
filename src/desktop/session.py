@@ -4,7 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from core.contracts import Presenter
+from core.contracts import Controller, Presenter
 from core.pipeline import Pipeline
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
@@ -25,7 +25,7 @@ class Session(QObject):
         pipeline: Pipeline,
         view: Presenter,
         *,
-        player=None,
+        player: Controller | None = None,
         locate=foreground,
         grab=capture,
         clock=time.monotonic

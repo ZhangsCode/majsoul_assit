@@ -1,5 +1,6 @@
 """Click-through rendering only. All coordinates are client pixels."""
 
+from core import APP_NAME
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QWidget
@@ -132,7 +133,7 @@ class Markers(QWidget):
             | Qt.NoDropShadowWindowHint
         )
         super().__init__(None, flags)
-        self.setWindowTitle("听风 · 牌面标记")
+        self.setWindowTitle(f"{APP_NAME} · 牌面标记")
         for attr in (
             Qt.WA_TranslucentBackground,
             Qt.WA_TransparentForMouseEvents,
