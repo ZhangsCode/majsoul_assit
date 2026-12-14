@@ -25,5 +25,9 @@ codex-clipboard-*
 *.vscode-workspace
 .vscode/
 .idea/
+# Release downloads, checksums and local test output
 *.zip
+*.zip.sha256
 *.7z
+.coverage
+htmlcov/

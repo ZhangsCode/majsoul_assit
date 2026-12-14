@@ -4,7 +4,7 @@
 
 内置实现只通过前台可见画面和 Windows 标准鼠标输入与游戏交互。无需登录助手、配置代理或接入游戏私有接口，不读取游戏内存，不拦截网络通信，不向客户端注入代码。
 
-[下载 Windows 版](https://github.com/ZhangsCode/majsoul_assit/releases/latest)　·　[安装与启动](#安装与启动)　·　[替换决策引擎](#替换决策引擎)　·　[开发指南](开发文档.md)　·　[验证集](validation/README.md)　·　[更新记录](CHANGELOG.md)
+[下载 Windows 版](https://github.com/ZhangsCode/majsoul_assit/releases/latest)　·　[软件架构](#软件架构)　·　[安装与启动](#安装与启动)　·　[替换决策引擎](#替换决策引擎)　·　[开发指南](开发文档.md)　·　[验证集](validation/README.md)　·　[更新记录](CHANGELOG.md)
 
 ![实拍回放。上家打四万时，金色箭头指向吃牌按钮和手里的二万、三万，建议吃后打七索](吃牌提示示例.png)
 
@@ -38,7 +38,9 @@
 | Node.js | 22 及以上。两个内置策略均由本地 Node.js 子进程运行 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases) 完整解压后，在项目根目录打开 PowerShell。使用 Git 获取源码时先运行以下两行。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.2.0 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.2.0-windows.zip` 核对校验文件中的摘要。
+
+完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 
 ```powershell
 git clone https://github.com/ZhangsCode/majsoul_assit.git

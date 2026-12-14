@@ -6,3 +6,8 @@
 *.npz binary
 *.exe binary
 *.zip binary
+*.sha256 text eol=lf
+
+# Distinguish majsoul_assit source from upstream libraries and illustrations.
+src/decision/vendor/** linguist-vendored
+docs/** linguist-documentation
