@@ -2,6 +2,7 @@
 
 from collections import Counter
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -39,8 +40,37 @@ MODS = {
 RUNTIME = {"overlay.py", "requirements.txt", "verify.py", "engines.json", "VERSION"}
 
 
+def validation_files():
+    """Package only reviewed filenames and image bytes from the regression set."""
+    folder = BASE / "validation"
+    paths = [
+        folder / name
+        for name in (
+            "README.md",
+            "cases.json",
+            "sha256.json",
+            "data.py",
+            "features.py",
+            "replay.py",
+            "sequences.py",
+            "verify.py",
+            "reference/LICENSE",
+        )
+    ]
+    for name, checksum in json.loads((folder / "sha256.json").read_text("utf8")).items():
+        if not re.fullmatch(r"(frames|details|reference)/[a-zA-Z0-9_.-]+\.png", name):
+            raise ValueError(name)
+        file = folder / name
+        if file.is_symlink() or not file.resolve().is_relative_to(folder.resolve()):
+            raise ValueError(name)
+        if hashlib.sha256(file.read_bytes()).hexdigest() != checksum:
+            raise ValueError(f"验证图片校验失败 {name}")
+        paths.append(file)
+    return paths
+
+
 def files():
-    paths = [BASE / s for s in DOCS]
+    paths = [BASE / s for s in DOCS] + validation_files()
     for file in ROOT.rglob("*"):
         parts = file.relative_to(ROOT).parts
         if (
@@ -77,6 +107,9 @@ def files():
 
 def main():
     subprocess.run([sys.executable, "-B", "-E", "verify.py"], cwd=ROOT, check=True)
+    subprocess.run(
+        [sys.executable, "-B", "-E", "validation/verify.py", "--full"], cwd=BASE, check=True
+    )
     paths = files()
     out = BASE / "dist" / "听风日麻-Windows.zip"
     out.parent.mkdir(exist_ok=True)
@@ -96,7 +129,17 @@ def main():
                 raise RuntimeError(f"打包后内容变化 {p}")
     tmp.replace(out)
     print(len(paths), "files", out)
-    print("SHA-256", hashlib.sha256(out.read_bytes()).hexdigest())
+    version = (ROOT / "VERSION").read_text("ascii").strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Invalid VERSION")
+    versioned = out.with_name(f"majsoul_assit-v{version}-windows.zip")
+    package = out.read_bytes()
+    versioned.write_bytes(package)
+    digest = hashlib.sha256(package).hexdigest()
+    versioned.with_suffix(".zip.sha256").write_text(
+        f"{digest}  {versioned.name}\n", encoding="ascii", newline="\n"
+    )
+    print(versioned.name, "SHA-256", digest)
 
 
 if __name__ == "__main__":
