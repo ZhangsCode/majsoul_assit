@@ -1,0 +1,53 @@
+{
+  "chi": {
+    "board": {
+      "hand": "235567m444p2347s", "melds": [], "round": "E", "seat": "W", "dora": "2s",
+      "actions": ["吃", "过"], "last": {"seat": 3, "tile": "4m"}
+    },
+    "advice": {"action": "吃", "indices": [0, 1], "source": "上家打四万", "followTile": "7s"}
+  },
+  "wind-detail": {
+    "crop": {"scale": 1010, "top": -270},
+    "board": {"round": "E", "seat": "E"}
+  },
+  "meld-wait": {
+    "board": {
+      "hand": "5m666p899s", "melds": ["456s", "777m"], "round": "E", "seat": "E",
+      "dora": "2p4z8s", "actions": [], "last": null
+    },
+    "advice": {"action": "等待", "indices": []}
+  },
+  "north-dora": {
+    "board": {
+      "hand": "38m159p12566s145z", "melds": [], "round": "E", "seat": "W", "dora": "3z",
+      "actions": ["碰", "过"], "last": {"seat": 2, "tile": "6s"}
+    },
+    "advice": {
+      "action": "过", "indices": [], "source": "对家打六索", "doraNames": ["北"], "doraCount": 1
+    }
+  },
+  "decline-kan": {
+    "board": {
+      "hand": "67m123579999p662s", "melds": [], "round": "E", "seat": "W",
+      "dora": "3z5s", "actions": ["杠", "过"], "last": null
+    },
+    "advice": {"action": "打", "indices": [13], "declinedKan": true, "tile": "2s"}
+  },
+  "riichi": {
+    "board": {
+      "hand": "234599m234p4s222z2s", "melds": [], "round": "E", "seat": "W",
+      "dora": "3z", "actions": ["立直", "过"], "last": null
+    },
+    "advice": {
+      "action": "立直", "indices": [3], "tile": "5m", "waitNames": ["三索"], "yakuHint": "保留三色同顺"
+    }
+  },
+  "pass-2m": {
+    "board": {
+      "hand": "2240m6p23678s", "melds": ["444s"], "round": "E", "seat": "E", "dora": "4z",
+      "rivers": ["27z31p", "9m1s8m", "4p42m", "1p1s"],
+      "actions": ["碰", "过"], "last": {"seat": 2, "tile": "2m"}
+    },
+    "advice": {"action": "过", "indices": [], "source": "对家打二万"}
+  }
+}

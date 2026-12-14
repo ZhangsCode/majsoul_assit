@@ -13,7 +13,7 @@ CHECKSUMS = {
 }
 
 
-def build(folder):
+def descriptors(folder):
     features = {}
     for name, checksum in CHECKSUMS.items():
         raw = (folder / (name + ".png")).read_bytes()
@@ -25,6 +25,11 @@ def build(folder):
         region = tile[max(0, y - 11) : y + h + 11, x - 10 : x + w + 10].copy()
         region[region < 5] = 66
         features[name] = cv2.resize(region, None, fx=0.422, fy=0.422, interpolation=cv2.INTER_AREA)
+    return features
+
+
+def build(folder):
+    features = descriptors(folder)
     target = Path(__file__).resolve().parents[1] / "recognition" / "win_features.npz"
     np.savez_compressed(target, **features)
     print(target, {k: v.shape for k, v in features.items()})
