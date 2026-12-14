@@ -1,0 +1,216 @@
+"""Guard the hand-to-marker mapping at both replaceable boundaries."""
+
+from __future__ import annotations
+
+from .contracts import ACTIONS, WINDS, Board, Observation, Reply, unpack
+
+COUNTS = {
+    "打": 1,
+    "立直": 1,
+    "暗杠": 4,
+    "加杠": 1,
+    "吃": 2,
+    "碰": 2,
+    "杠": 3,
+    "过": 0,
+    "等待": 0,
+    "自摸": 1,
+    "荣和": 0,
+}
+CALLS = {"吃", "碰", "杠"}
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("接口数据不符合约定")
+
+
+def validate_observation(obs: Observation, width: int, height: int) -> None:
+    board = obs.board
+    require(board is not None)
+    hand = unpack(board.hand)
+    require(len(hand) == len(obs.layout.boxes) and board.size in (13, 14))
+    require(len(board.melds) == len(board.concealed_kan) <= 4)
+    require(all(len(unpack(group)) in (3, 4) for group in board.melds))
+    require(
+        all(
+            type(flag) is bool and (not flag or len(unpack(group)) == 4)
+            for flag, group in zip(board.concealed_kan, board.melds)
+        )
+    )
+    require(len(board.rivers) == len(board.calls) == len(board.riichi) == 4)
+    require(all(type(flag) is bool for flag in board.riichi))
+    require(all(w is None or w in WINDS for w in (board.round, board.seat)))
+    require(all(len(unpack(r)) <= 24 for r in board.rivers))
+    require(all(len(unpack(m)) <= 16 for m in board.calls))
+    require(len(unpack(board.dora)) <= 5)
+    require(set(board.actions) == set(obs.layout.marks) and set(board.actions) <= set(ACTIONS))
+    for issue in board.warnings:
+        require(issue.kind in {"river", "meld", "dora", "count", "hand", "redKan"})
+        if issue.kind in {"river", "meld", "hand", "redKan"}:
+            require(type(issue.seat) is int and 0 <= issue.seat <= 3)
+        require(all(type(i) is int and i >= 0 for i in issue.indices))
+        if issue.kind == "river":
+            require(all(i < len(unpack(board.rivers[issue.seat])) for i in issue.indices))
+        require(issue.kind != "hand" and not (issue.kind == "meld" and issue.seat == 0))
+    if board.last:
+        require(board.last.seat in (1, 2, 3))
+        require(unpack(board.rivers[board.last.seat])[-1:] == [board.last.tile])
+    if board.size == 13 and CALLS.intersection(board.actions) and "荣和" not in board.actions:
+        require(board.last is not None)
+    for x, y, w, h in obs.layout.boxes:
+        require(0 <= x < x + w <= width and 0 <= y < y + h <= height)
+    for x, y, h in obs.layout.marks.values():
+        require(0 <= x < width and 0 <= y < height and 0 < h <= height)
+
+
+def _text(value):
+    require(
+        isinstance(value, str)
+        and len(value) <= 96
+        and all(c.isprintable() or c == "　" for c in value)
+    )
+    return value
+
+
+def _base(code):
+    return code.replace("0", "5")
+
+
+def _call(board, action, indices, hand, reply):
+    last = board.last
+    require(last is not None and last.seat in (1, 2, 3))
+    group = [_base(hand[i]) for i in indices] + [_base(last.tile)]
+    forbidden = {group[-1]}
+    if action == "吃":
+        require(last.seat == 3 and len({t[1] for t in group}) == 1 and group[0][1] != "z")
+        start, mid, end = sorted(int(t[0]) for t in group)
+        require(start + 2 == mid + 1 == end)
+        called = int(group[-1][0])
+        if called == start:
+            forbidden.add(str(end + 1) + group[0][1])
+        if called == end:
+            forbidden.add(str(start - 1) + group[0][1])
+    else:
+        require(len(set(group)) == 1)
+    if action in ("吃", "碰"):
+        follow = reply.get("followTile")
+        require(follow in [t for i, t in enumerate(hand) if i not in indices])
+        require(_base(follow) not in forbidden)
+    else:
+        require("followTile" not in reply)
+
+
+def normalize_reply(board: Board, reply: Reply) -> Reply:
+    """Accept the documented JSON subset. Coordinates always come from recognition."""
+    require(isinstance(reply, dict) and type(reply.get("ok")) is bool)
+    if not reply["ok"]:
+        return {"ok": False, "message": _text(reply.get("message")) or "引擎未给出建议"}
+    action = reply.get("action")
+    require(isinstance(action, str) and action in COUNTS)
+    hand = unpack(board.hand)
+    buttons = set(board.actions)
+    require(not board.riichi[0] or action in ("自摸", "荣和"))
+    if action in ("自摸", "打", "暗杠", "加杠", "立直"):
+        require(board.size == 14 and not buttons.intersection({"吃", "碰", "荣和"}))
+    else:
+        require(board.size == 13)
+    if action == "等待":
+        require(not buttons)
+    elif action != "打":
+        require(("杠" if action in ("暗杠", "加杠") else action) in buttons)
+    if action == "立直":
+        require(all(board.concealed_kan))
+    indices = reply.get("indices")
+    index = reply.get("index")
+    if indices is None:
+        indices = [] if index is None else [index]
+    require(isinstance(indices, list) and len(indices) == COUNTS[action])
+    require(all(type(i) is int and 0 <= i < len(hand) for i in indices))
+    require(len(set(indices)) == len(indices))
+    require(index is None or (type(index) is int and index in indices))
+    if action in ("打", "立直", "自摸", "加杠", "暗杠"):
+        require(reply.get("tile") in [hand[i] for i in indices])
+        if index is not None:
+            require(reply["tile"] == hand[index])
+    if action == "自摸":
+        require(indices == [len(hand) - 1])
+    if action == "暗杠":
+        require(len({_base(hand[i]) for i in indices}) == 1)
+    if action == "加杠":
+        require(
+            any([_base(t) for t in unpack(m)] == [_base(hand[indices[0]])] * 3 for m in board.melds)
+        )
+    if action in CALLS:
+        _call(board, action, indices, hand, reply)
+        for issue in board.warnings:
+            if issue.kind == "river" and issue.seat == board.last.seat:
+                require(
+                    issue.indices and len(unpack(board.rivers[issue.seat])) - 1 not in issue.indices
+                )
+    safe = reply.get("safeIndex")
+    require(safe is None or (type(safe) is int and 0 <= safe < len(hand)))
+    if safe is not None:
+        threats = [i for i in (1, 2, 3) if board.riichi[i]]
+        require(bool(threats) and action in ("打", "立直"))
+        for who in threats:
+            unreliable = [w for w in board.warnings if w.kind == "river" and w.seat == who]
+            require(
+                any(
+                    _base(t) == _base(hand[safe])
+                    and all(w.indices and j not in w.indices for w in unreliable)
+                    for j, t in enumerate(unpack(board.rivers[who]))
+                )
+            )
+    result = {
+        "ok": True,
+        "action": action,
+        "indices": indices,
+        "safeIndex": safe,
+        "reason": _text(reply.get("reason", "")),
+    }
+    for key in (
+        "tile",
+        "followTile",
+        "name",
+        "followName",
+        "safeName",
+        "risk",
+        "source",
+        "doraReason",
+        "kanReason",
+        "yakuHint",
+    ):
+        if key in reply:
+            result[key] = _text(reply[key])
+    if result.get("tile"):
+        require(len(unpack(result["tile"])) == 1)
+    if "followTile" in result or "followName" in result:
+        require(action in ("吃", "碰"))
+    for key in ("partial", "declinedKan", "declinedReach"):
+        if key in reply:
+            require(type(reply[key]) is bool)
+            result[key] = reply[key]
+    if result.get("declinedReach"):
+        require(action == "打" and "立直" in buttons)
+    if result.get("declinedKan"):
+        require(action in ("打", "立直") and "杠" in buttons)
+    for key, minimum, maximum in (
+        ("shanten", -1, 13),
+        ("kinds", 0, 34),
+        ("total", 0, 136),
+        ("doraLoss", 0, 6),
+        ("doraCount", 0, 30),
+    ):
+        if key in reply:
+            require(type(reply[key]) is int and minimum <= reply[key] <= maximum)
+            result[key] = reply[key]
+    if "shanten" in reply:
+        require("total" in result and "kinds" in result and result["kinds"] <= result["total"])
+    for key, limit in (("doraNames", 5), ("waitNames", 34)):
+        if key in reply:
+            require(isinstance(reply[key], list) and len(reply[key]) <= limit)
+            result[key] = [_text(t) for t in reply[key]]
+    if "doraNames" in result:
+        require("doraCount" in result)
+    return result

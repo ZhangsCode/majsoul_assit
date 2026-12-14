@@ -1,0 +1,281 @@
+"""Meld detection, including stacked and face-down kans."""
+
+import cv2
+import numpy as np
+from core.contracts import Issue
+
+from .tiles import _match, _normal, _orient
+
+
+def _partition(tiles):
+    """Return a legal decomposition of exposed tiles, allowing sideways calls."""
+    if not tiles:
+        return []
+    for n in (4, 3):
+        if len(tiles) < n:
+            continue
+        group = sorted(tiles[:n], key=_normal)
+        vals = [_normal(t) for t in group]
+        runs = (
+            n == 3
+            and vals[0][1] != "z"
+            and len({t[1] for t in vals}) == 1
+            and int(vals[0][0]) + 2 == int(vals[1][0]) + 1 == int(vals[2][0])
+        )
+        if runs or len(set(vals)) == 1:
+            tail = _partition(tiles[n:])
+            if tail is not None:
+                return [group] + tail
+    return None
+
+
+def _paired_backs(im, first, second, scale):
+    """Verify both face-down caps of an ankan. Two matching faces alone
+    could be an incomplete pon. Look for two distinct, similarly colored
+    objects one local tile pitch outside the detected pair.
+    """
+    x, y, w, h = first
+    X, Y, W, H = second
+    pitch = (X + 0.5 * W) - (x + 0.5 * w)
+    if not (0.051 * scale < pitch < 0.079 * scale and abs(Y - y) < 0.013 * scale):
+        return False
+    if max(w / h, W / H) > 1.22:
+        return False
+    color = []
+    for center in (x + w * 0.5 - pitch, X + W * 0.5 + pitch):
+        left, right = round(center - 0.27 * pitch), round(center + 0.27 * pitch)
+        start, end = round(y + 0.014 * scale), round(y + 0.056 * scale)
+        if left < 0 or right > im.shape[1] or start < 0 or end > im.shape[0]:
+            return False
+        area = im[start:end, left:right]
+        hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
+        # Colored backs have a brighter, saturated center. Also require
+        # contrast with felt above so matching desk colors can't pass.
+        if np.mean((hsv[..., 1] > 42) & (hsv[..., 2] > 80)) < 0.62:
+            return False
+        median = np.median(area.reshape(-1, 3), axis=0)
+        above = im[round(y - 0.044 * scale) : round(y - 0.014 * scale), left:right]
+        if not above.size or np.linalg.norm(np.median(above.reshape(-1, 3), axis=0) - median) < 32:
+            return False
+        color.append(median)
+    return np.linalg.norm(color[0] - color[1]) < 38
+
+
+def _restore_closed_kans(im, rows, scale, warnings):
+    """Expand ankan pairs before legal grouping, preserving mixed calls."""
+    flags = set()
+    expanded = []
+    i = 0
+    while i < len(rows):
+        axis, name, score, box = rows[i]
+        expanded.append((axis, name, score))
+        if i + 1 < len(rows):
+            axis2, other, score2, box2 = rows[i + 1]
+            if (
+                _normal(name) == _normal(other)
+                and min(score, score2) > 0.55
+                and _paired_backs(im, box, box2, scale)
+            ):
+                tile = _normal(name)
+                flags.add(tile)
+                expanded.extend(
+                    [(axis2, other, score2), (axis2, tile, score), (axis2, tile, score2)]
+                )
+                if tile.startswith("5") and tile[1] != "z" and name == other:
+                    warnings.append(Issue("redKan", 0))
+                i += 2
+                continue
+        i += 1
+    return expanded, flags
+
+
+def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None):
+    center = im.shape[1] / 2
+    candidates = [[], [], [], []]
+    own_right = max(b[0] + b[2] for b in hand_boxes)
+    own_upper = []
+    # Close up-sampled edges can merge the two horizontal faces into one
+    # component. Split once and let the matching-pair check below decide.
+    # Skip a merged duplicate if both original components already exist.
+    fragments = []
+    for x, y, w, h in boxes:
+        v = (y + h / 2 - top) / scale
+        if not (
+            x > own_right
+            and 0.866 < v < 0.921
+            and 0.069 < w / scale < 0.128
+            and 0.096 < h / scale < 0.136
+        ):
+            continue
+        if any(
+            abs(x0 - x) < 0.025 * scale
+            and abs(y0 - y) < 0.018 * scale
+            and 0.034 < h0 / scale < 0.076
+            for x0, y0, _, h0 in boxes
+        ):
+            continue
+        cut_y = min(round(0.052 * scale), h // 2)
+        fragments.extend([(x, y, w, cut_y), (x, y + cut_y, w, h - cut_y)])
+    for box in boxes + fragments:
+        x, y, w, h = box
+        u = (x + w / 2 - center) / scale
+        v = (y + h / 2 - top) / scale
+        a, b = w / scale, h / scale
+        if (
+            x > own_right
+            and u > -0.16
+            and 0.813 < v < 0.969
+            and 0.047 < a < 0.128
+            and 0.034 < b < 0.099
+        ):
+            # The 3D tabletop widens a vertical tile's bounding box in
+            # proportion to its distance from the center. Both rotations
+            # can be wider than 0.071×scale; compare aspect ratios instead.
+            seat, axis = 0, x
+            sideways = w / h > 1.22
+            if v < 0.888:
+                # A promoted kan has a second horizontal tile above the
+                # original sideways pon. Accept it only as part of a stack.
+                if sideways:
+                    own_upper.append(box)
+                continue
+            expected = 0.052 if sideways else 0.069
+            shear = u * (0.30 if sideways else 0.39)
+        elif -0.61 < u < 0.18 and 0.016 < v < 0.09 and 0.032 < a < 0.086 and 0.021 < b < 0.063:
+            seat, axis, shear = 2, x, 0.44 * u
+            sideways = w / h > 1.32
+            expected = 0.025 if sideways else 0.032
+        elif 0.46 < u < 0.88 and 0.02 < v < 0.55 and 0.042 < a < 0.10 and 0.016 < b < 0.078:
+            seat, axis, shear = 1, y, 0.54 * u
+            sideways = a < 0.055 + 0.035 * v and b / a > 0.59
+            expected = (0.023 + v * 0.030) * (1.31 if sideways else 1)
+        elif -0.88 < u < -0.47 and 0.31 < v < 0.95 and 0.048 < a < 0.115 and 0.03 < b < 0.092:
+            seat, axis, shear = 3, y, 0.4 * u
+            sideways = a < 0.055 + 0.04 * v and b / a > 0.64
+            expected = (0.021 + v * 0.034) * (1.3 if sideways else 1)
+        else:
+            continue
+        cut = (x, y, w, min(h, round(expected * scale)))
+        face = _orient(im, cut, -seat, shear, pad=0.055 if seat == 2 else 0.065)
+        if np.mean((face.min(axis=2) > 145) & (np.ptp(face, axis=2) < 55)) < 0.32:
+            continue
+        turns = (1, 3) if sideways else (0,)
+        name, score = _match(face, turns)
+        if seat == 0 and score < 0.80:
+            # Flat skins have almost no skew. Retry the straight crop and
+            # two nearby perspectives, preserving sideways orientation.
+            name, score = max(
+                [(name, score)]
+                + [
+                    _match(_orient(im, cut, 0, shear=sh, pad=0.060), turns)
+                    for sh in (0.0, shear * 0.73, shear * 1.19)
+                ],
+                key=lambda t: t[1],
+            )
+        elif seat and score < 0.69:
+            name, score = max(
+                [(name, score)]
+                + [
+                    _match(
+                        _orient(
+                            im,
+                            (x, y, w, max(1, min(h, cut[3] + adjust))),
+                            -seat,
+                            shear=shear * tilt,
+                            pad=pad,
+                        ),
+                        turns,
+                    )
+                    for adjust, tilt, pad in (
+                        (-1, 0.91, 0.06),
+                        (1, 1.08, 0.05),
+                        (0, 0.82, 0.045),
+                        (-1, 1.1, 0.035),
+                    )
+                ],
+                key=lambda t: t[1],
+            )
+            if seat == 2 and score < 0.68 and y > 0:
+                # At the far edge even one missing scanline can erase a
+                # digit stroke. Test an outward 1-pixel crop as well.
+                name, score = max(
+                    [(name, score)]
+                    + [
+                        _match(
+                            _orient(im, (x, y - 1, w, cut[3] + 1), -seat, shear=shear, pad=p),
+                            turns,
+                        )
+                        for p in (0.026, 0.045)
+                    ],
+                    key=lambda t: t[1],
+                )
+        candidates[seat].append((axis, name, score, box))
+    for x, y, w, h in own_upper:
+        for axis, name, score, (x0, y0, w0, h0) in candidates[0]:
+            if (
+                w0 / h0 > 1.22
+                and abs(x + w / 2 - x0 - w0 / 2) < 0.032 * scale
+                and 0.034 * scale < y0 - y < 0.073 * scale
+            ):
+                cut = (x, y, w, min(h, round(0.052 * scale)))
+                shear = 0.30 * (x + w / 2 - center) / scale
+                n, s = max(
+                    (
+                        _match(_orient(im, cut, shear=sh, pad=0.06), (1, 3))
+                        for sh in (0.0, shear, shear * 0.76)
+                    ),
+                    key=lambda pair: pair[1],
+                )
+                if _normal(n) == _normal(name) and s > 0.50:
+                    candidates[0].append((axis, n, s, (x, y, w, h)))
+                else:
+                    warnings.append(Issue("meld", 0))
+                break
+    result = []
+    for seat, rows in enumerate(candidates):
+        rows.sort()
+        if not rows:
+            result.append([])
+            continue
+        if len(rows) > 16:
+            result.append([])
+            warnings.append(Issue("meld", seat))
+            continue
+        if seat == 0:
+            rows, closed_faces = _restore_closed_kans(im, rows, scale, warnings)
+        else:
+            rows = [r[:3] for r in rows]
+        tiles = [name for _, name, _ in rows]
+        if any(name != tiles[0] for name in tiles) and len(tiles) == 3:
+            # Accept an unambiguous pon correction only if two readings agree
+            # and the third is weak; surface the correction for manual review.
+            reliable = [_normal(n) for _, n, s in rows if s > 0.58]
+            if len(reliable) == 2 and reliable[0] == reliable[1] and min(r[2] for r in rows) < 0.42:
+                tiles = [n if s > 0.58 else reliable[0] for _, n, s in rows]
+        # A concealed kan exposes only two central faces. Avoid guessing when
+        # they differ, or when a cropped pon is plausible.
+        if seat and len(rows) == 2 and _normal(tiles[0]) == _normal(tiles[1]):
+            tiles.extend([_normal(tiles[0])] * 2)
+            warnings.append(Issue("meld", seat))
+        elif not seat and len(rows) == 2 and _normal(tiles[0]) == _normal(tiles[1]):
+            warnings.append(Issue("meld", 0))
+        groups = _partition(tiles)
+        if not groups and len(rows) > 3 and seat in (1, 3):
+            # A player avatar or the end of the wall occasionally enters
+            # the outer edge of the strip. Drop a weak isolated detection
+            # only if the remaining group is both contiguous and legal.
+            pos = -1 if seat == 1 else 0
+            neighbor = -2 if seat == 1 else 1
+            if rows[pos][2] < 0.50 and abs(rows[pos][0] - rows[neighbor][0]) > 0.10 * scale:
+                groups = _partition(tiles[:-1] if seat == 1 else tiles[1:])
+        if not groups:
+            if len(rows) >= 2:
+                warnings.append(Issue("meld", seat))
+            result.append([])
+        else:
+            result.append(groups)
+            if not seat and concealed is not None:
+                concealed.extend(len(g) == 4 and _normal(g[0]) in closed_faces for g in groups)
+            if min(r[2] for r in rows) < 0.49:
+                warnings.append(Issue("meld", seat))
+    return result

@@ -1,0 +1,7 @@
+# Windows x64, Python >= 3.10. Node.js >= 22 is a separate runtime.
+numpy>=1.23
+opencv-python>=4.7
+Pillow>=9.2
+PyQt5>=5.15.4,<6
+pywin32>=305
+psutil>=5.9

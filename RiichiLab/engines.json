@@ -1,0 +1,15 @@
+{
+  "active": "rules",
+  "engines": {
+    "rules": {
+      "label": "听风规则",
+      "command": ["{node}", "decision/worker.js", "rules"],
+      "timeoutMs": 700
+    },
+    "kobalab": {
+      "label": "Kobalab 牌效",
+      "command": ["{node}", "decision/worker.js", "kobalab"],
+      "timeoutMs": 700
+    }
+  }
+}

@@ -1,0 +1,337 @@
+"""Pure, frame-driven state machine. Only an acknowledged click advances a plan."""
+
+from collections import Counter
+from dataclasses import dataclass, replace
+
+from core.contracts import Analysis, Board, Box, unpack
+
+from .guards import (
+    CALLS,
+    WINS,
+    Wait,
+    advice,
+    base,
+    button_target,
+    choice_target,
+    hand_target,
+    need,
+    table,
+)
+
+CONFIRM_MIN = 0.14
+CONFIRM_MAX = 1.05
+TRANSITION_LIMIT = 4.5
+
+
+def group_keys(board):
+    return Counter((tuple(sorted(unpack(m))), c) for m, c in zip(board.melds, board.concealed_kan))
+
+
+@dataclass(frozen=True, slots=True)
+class Move:
+    """Validated intent, captured before a menu can hide the original advice."""
+
+    before: Board
+    action: str
+    indices: tuple[int, ...]
+    tile: str = ""
+    follow: str = ""
+
+    @property
+    def used(self):
+        hand = unpack(self.before.hand)
+        return tuple(sorted(hand[i] for i in self.indices))
+
+    @property
+    def rest(self):
+        return [t for i, t in enumerate(unpack(self.before.hand)) if i not in self.indices]
+
+    def choices(self):
+        used = self.used
+        keys = {used}
+        if self.action in ("吃", "碰", "杠"):
+            keys.add(tuple(sorted((*used, self.before.last.tile))))
+        if self.action in ("杠", "暗杠", "加杠"):
+            # A second kan menu may display individual representatives.
+            keys.add((self.tile or used[0],))
+            if self.action == "加杠":
+                for m in self.before.melds:
+                    g = unpack(m)
+                    if len(g) == 3 and all(base(t) == base(self.tile) for t in g):
+                        keys.add(tuple(sorted(g + [self.tile])))
+        return keys
+
+    def after_call(self, b):
+        """Check the new meld, the rest of the hand and the replacement draw."""
+        groups = group_keys(self.before)
+        used = self.used
+        if self.action == "加杠":
+            for key in list(groups):
+                g, concealed = key
+                if len(g) == 3 and not concealed and all(base(t) == base(self.tile) for t in g):
+                    groups[key] -= 1
+                    used += g
+                    break
+        elif self.action in ("吃", "碰", "杠"):
+            used += (self.before.last.tile,)
+        groups[tuple(sorted(used)), self.action == "暗杠"] += 1
+        if group_keys(b) != groups or b.size != 14:
+            return False
+        actual = Counter(unpack(b.hand))
+        rest = Counter(self.rest)
+        return rest == actual if self.follow else rest <= actual
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    move: Move
+    kind: str  # hand, button, choice
+    box: Box
+    label: str
+    index: int | None = None
+
+    @property
+    def point(self):
+        x, y, w, h = self.box
+        # The upper part stays inside both a resting and a raised hand tile.
+        return x + w // 2, y + round(h * (0.43 if self.kind == "hand" else 0.5))
+
+    @property
+    def key(self):
+        m = self.move
+        b = m.before
+        return (
+            self.kind,
+            self.label,
+            self.index,
+            m.action,
+            m.indices,
+            m.tile,
+            m.follow,
+            b.hand,
+            b.melds,
+            b.concealed_kan,
+            b.round,
+            b.seat,
+            b.dora,
+            b.last,
+            tuple(sorted(b.actions)),
+            b.riichi,
+            b.rivers,
+            b.calls,
+        )
+
+
+@dataclass(slots=True)
+class Pending:
+    step: Step
+    started: float
+
+
+class Planner:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.pending = None
+        self.previous = None
+        self.offered = None
+        self.current = None
+        self.last_sent = None
+        self.stop = ""
+        self.note = "等待清晰牌桌"
+
+    def cancel_offer(self, note):
+        self.previous = None
+        self.offered = None
+        self.current = None
+        self.note = note
+
+    def sent(self, step: Step, now: float):
+        if step is not self.offered or self.stop:
+            raise ValueError("点击已失效")
+        self.pending = Pending(step, now)
+        self.last_sent = self._event(step)
+        self.cancel_offer("已点" + step.label + "，等待牌面变化")
+
+    @staticmethod
+    def _event(step):
+        # A transient missing button, a different engine opinion, or a single
+        # spurious 13-tile read must not grant a second press on the same event.
+        b = step.move.before
+        source = (b.last, b.rivers[b.last.seat]) if b.last else None
+        return (step.kind, b.hand, b.melds, b.round, b.seat, b.rivers[0], source)
+
+    def _ordinary(self, result, b, lay):
+        need(not lay.choices, "组合需要手选")
+        r = advice(result, b)
+        act, indices = r["action"], tuple(r["indices"])
+        move = Move(b, act, indices, r.get("tile", ""), r.get("followTile", ""))
+        if act == "打" and not b.actions:
+            i = indices[0]
+            # A newly armed assistant must not guess the context of a darkened
+            # post-call or riichi selection. Our own pending step handles it.
+            need(all(lay.enabled), "等待可打手牌")
+            return Step(move, "hand", hand_target(lay, i), "舍牌", i)
+        key = {"打": "过", "加杠": "杠", "暗杠": "杠"}.get(act, act)
+        return Step(move, "button", button_target(lay, key), key)
+
+    def _next(self, result, b, lay, width, height):
+        if not self.pending:
+            return self._ordinary(result, b, lay)
+        step = self.pending.step
+        m = step.move
+        old = m.before
+        same_winds = (old.round, old.seat) == (b.round, b.seat)
+        same_hand = b.hand == old.hand and group_keys(old) == group_keys(b)
+        if m.action in WINS:
+            need(
+                not WINS.intersection(b.actions)
+                and not same_hand
+                and (not same_winds or sum(len(unpack(r)) for r in b.rivers) <= 3),
+                "等待下一局",
+            )
+        elif m.action == "打" and step.kind == "hand":
+            # An animation or a noisy new label must not unlock the same draw.
+            river = unpack(b.rivers[0])
+            old_river = unpack(old.rivers[0])
+            recorded = (
+                len(river) > len(old_river)
+                and river[: len(old_river)] == old_river
+                and river[len(old_river)] == m.tile
+            )
+            taken = (
+                b.size == 13
+                and Counter(unpack(b.hand)) == Counter(m.rest)
+                and group_keys(old) == group_keys(b)
+            )
+            need(taken or recorded, "等待舍牌生效")
+        elif m.action == "过":
+            need(not b.actions or b.last != old.last or not same_hand, "等待跳过生效")
+        elif m.action in ("打", "立直"):
+            # After riichi, or declining riichi/kan, choose the original tile.
+            if (
+                m.action == "立直"
+                and same_winds
+                and b.riichi[0]
+                and b.size == 13
+                and Counter(unpack(b.hand)) == Counter(m.rest)
+                and group_keys(old) == group_keys(b)
+            ):
+                # A single legal discard may have been committed by the client.
+                self.pending = None
+                return self._ordinary(result, b, lay)
+            need(
+                same_winds and same_hand and not b.actions and not lay.choices and not b.riichi[0],
+                "等候选牌",
+            )
+            need(result.reply.get("ok") and result.reply.get("action") == "打", "等待舍牌复核")
+            i = m.indices[0]
+            if m.action == "打":
+                need(result.reply.get("tile") == m.tile, "前后建议不同")
+            return Step(Move(b, "打", (i,), m.tile), "hand", hand_target(lay, i), "舍牌", i)
+        elif m.action in CALLS:
+            need(same_winds, "复核鸣牌后的风位")
+            if lay.choices and step.kind == "button":
+                need(same_hand and not (set(b.actions) - {"过"}), "复核组合菜单")
+                box = choice_target(lay, m.choices(), width, height)
+                return Step(m, "choice", box, "组合")
+            need(not lay.choices and m.after_call(b), "等待鸣牌或补摸")
+            if m.follow:
+                need(
+                    not b.actions
+                    and not b.riichi[0]
+                    and result.reply.get("ok")
+                    and result.reply.get("action") == "打",
+                    "等待鸣牌后选牌",
+                )
+                hand = unpack(b.hand)
+                valid = [i for i, t in enumerate(hand) if t == m.follow and lay.enabled[i]]
+                need(valid, "鸣牌后目标不可打")
+                i = valid[-1]
+                return Step(Move(b, "打", (i,), m.follow), "hand", hand_target(lay, i), "舍牌", i)
+        else:
+            raise Wait("等待牌面变化")
+        self.pending = None
+        return self._ordinary(result, b, lay)
+
+    def observe(self, result: Analysis, size, stamp: float):
+        """Offer at most one step after two fresh, agreeing, distinct frames."""
+        if self.stop:
+            return None
+        if self.pending:
+            age = stamp - self.pending.started
+            if age < 0:
+                self.cancel_offer("等待新画面")
+                return None
+            if age > TRANSITION_LIMIT and self.pending.step.move.action not in WINS:
+                self.stop = "没确认上一步，请手动接管"
+                self.cancel_offer(self.stop)
+                return None
+        width, height = size
+        try:
+            b, lay = table(result, width, height)
+            step = self._next(result, b, lay, width, height)
+            need(self._event(step) != self.last_sent, "已操作，等待新回合")
+        except Wait as e:
+            self.cancel_offer(str(e))
+            return None
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError):
+            self.cancel_offer("本帧未通过校验")
+            return None
+        self.current = step
+        key = (
+            step.key,
+            b.hand,
+            b.melds,
+            b.last,
+            b.riichi,
+            tuple(sorted(b.actions)),
+            lay.enabled,
+            tuple(c.tiles for c in lay.choices),
+            size,
+        )
+        previous = self.previous
+        self.previous = (key, step.point, stamp)
+        if previous:
+            old_key, point, old_stamp = previous
+            if (
+                key == old_key
+                and CONFIRM_MIN <= stamp - old_stamp <= CONFIRM_MAX
+                and all(
+                    abs(a - b) <= max(3, round(height * 0.008)) for a, b in zip(point, step.point)
+                )
+            ):
+                self.offered = step
+                self.previous = None
+                self.note = "正在核对落点"
+                return step
+        self.offered = None
+        self.note = "复核" + step.label
+        return None
+
+    def preview(self, result):
+        """During a chained call show the same tile the executor will actually use."""
+        candidate = self.current
+        if candidate is not None and candidate.kind == "choice" and self.pending:
+            for group in result.observation.layout.choices:
+                if group.boxes[0] == candidate.box:
+                    return replace(result, selection=group)
+        if candidate is not None and candidate.kind == "hand" and self.pending:
+            b = result.observation.board
+            if b and candidate.move.before == b:
+                bonus = {
+                    k: result.reply[k] for k in ("doraNames", "doraCount") if k in result.reply
+                }
+                return replace(
+                    result,
+                    reply={
+                        "ok": True,
+                        "action": "打",
+                        "tile": candidate.move.tile,
+                        "indices": [candidate.index],
+                        "reason": "按上一步建议舍牌",
+                        **bonus,
+                    },
+                )
+        return result

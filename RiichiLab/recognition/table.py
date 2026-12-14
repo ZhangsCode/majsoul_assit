@@ -1,0 +1,209 @@
+"""Detect the concealed hand, dora indicators, four rivers and melds."""
+
+from collections import Counter
+
+import numpy as np
+from core.contracts import Issue
+
+from .choices import bright_face, read_choices
+from .melds import _melds
+from .tiles import _boxes, _check_man, _match, _normal, _orient
+from .winds import read_winds
+
+
+def _compact(tiles):
+    """Preserve draw, discard and indicator order, including red fives."""
+    out, prev = "", ""
+    for digit, suit in tiles:
+        if prev and suit != prev:
+            out += prev
+        out += digit
+        prev = suit
+    return out + prev
+
+
+def _hand_boxes(im, boxes):
+    h, w = im.shape[:2]
+    s = min(w * 9 / 16, h)
+    candidates = sorted(
+        (x, y, a, b)
+        for x, y, a, b in boxes
+        if 0.065 * s < a < 0.102 * s
+        and 0.094 * s < b < 0.153 * s
+        and y > 0.62 * h
+        and 1.26 < b / a < 1.87
+    )
+    if not candidates or candidates[0][0] < w * 0.015:
+        raise ValueError("未定位到手牌。")
+    center = w / 2
+    starts = [a for a in candidates if abs(a[0] - (center - 0.682 * s)) < 0.15 * s]
+    if not starts:
+        raise ValueError("未定位到完整手牌。")
+    x, y, bw, bh = starts[0]
+    scale = (center - x) / 0.682
+    # In the Steam desktop version hovering raises a tile by 4.5% of the table height.
+    band = []
+    for b in candidates:
+        if b[0] < x or abs(b[1] + b[3] - y - bh) >= 0.065 * scale:
+            continue
+        # An added kan's two stacked tiles have roughly the dimensions of
+        # one standing tile, but sit beyond the gap after the concealed hand.
+        if band and b[0] - band[-1][0] > 0.154 * scale:
+            break
+        band.append(b)
+    if len(band) > 14:
+        raise ValueError("手牌区受到遮挡。")
+    bottom = float(np.median([b[1] + b[3] for b in band])) + 0.008 * scale
+    return band, scale, bottom - scale
+
+
+def _dora(im, boxes, scale, top, warnings):
+    candidates = sorted(
+        b
+        for b in boxes
+        if b[0] < im.shape[1] * 0.20
+        and -0.01 <= (b[1] - top) / scale < 0.09
+        and 0.032 < b[2] / scale < 0.057
+        and 0.052 < b[3] / scale < 0.087
+        and 1.17 < b[3] / b[2] < 1.83
+    )
+    values = [_match(_orient(im, b)) for b in candidates[:5]]
+    if not values or any(x[1] < 0.65 for x in values):
+        warnings.append(Issue("dora"))
+    return [x[0] for x in values]
+
+
+def _rivers(im, boxes, scale, top, warnings):
+    # The four rows follow a slight perspective. Project side columns back
+    # onto a straight line before sorting each player's discards.
+    buckets = [[], [], [], []]
+    center = im.shape[1] / 2
+    for box in boxes:
+        x, y, w, h = box
+        u = (x + w / 2 - center) / scale
+        v = (y + h / 2 - top) / scale
+        a, b = w / scale, h / scale
+        if abs(u) < 0.232 and 0.50 < v < 0.745 and 0.043 < a < 0.091 and 0.032 < b < 0.083:
+            seat, n = 0, round((v - 0.532) / 0.059)
+            sideways = a > 0.069
+            shear = 0.38 * u
+            rank = (n, u)
+            expected = (0.054 + 0.0035 * n) * (0.78 if sideways else 1)
+        elif abs(u) < 0.196 and 0.085 < v < 0.267 and 0.035 < a < 0.073 and 0.022 < b < 0.062:
+            seat, n = 2, round((0.245 - v) / 0.041)
+            sideways = a > 0.055
+            shear = 0.4 * u
+            rank = (n, -u)
+            expected = (0.039 - 0.0015 * n) * (0.77 if sideways else 1)
+        elif 0.17 < abs(u) < 0.45 and 0.248 < v < 0.51 and 0.039 < a < 0.088 and 0.019 < b < 0.076:
+            seat = 3 if u < 0 else 1
+            n = round((abs(u) / (1 + 0.48 * (v - 0.28)) - 0.198) / 0.07)
+            sideways = a < 0.061 and b / a > 0.74
+            shear = 0.51 * u
+            rank = (n, v if u < 0 else -v)
+            expected = (0.032 + 0.034 * (v - 0.28)) * (1.28 if sideways else 1.0)
+        else:
+            continue
+        # Ignore the bevel below the tile, especially on the last row.
+        h = min(h, round(expected * scale))
+        face = _orient(im, (x, y, w, h), -seat, shear, pad=0.04)
+        name, score = _match(face, (1, 3) if sideways else (0,))
+        if score < 0.76:
+            choices = [(name, score)] + [
+                _match(_orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,))
+                for p in (0.026, 0.075)
+            ]
+            name, score = max(choices, key=lambda t: t[1])
+            if any(t[0] != name and t[1] >= score - 0.20 for t in choices):
+                # Prefer the well-centered crop if margins change the reading.
+                name, score = choices[0][0], 0.52
+        if not sideways:
+            name, score = _check_man(face, name, score)
+        buckets[seat].append((rank, name, score, sideways, box))
+    rivers, riichi = [], []
+    for seat, rows in enumerate(buckets):
+        rows.sort(key=lambda t: t[0])
+        seq = [r[1] for r in rows]
+        rivers.append(seq)
+        riichi.append(any(r[3] for r in rows))
+        low = tuple(i for i, r in enumerate(rows) if r[2] < 0.54)
+        if len(low) > 4 or len(rows) > 24 or (rows and len(low) * 3 > len(rows) + 2):
+            rivers[seat] = []
+            riichi[seat] = False
+            warnings.append(Issue("river", seat))
+        elif low:
+            warnings.append(Issue("river", seat, low))
+    return rivers, riichi, [[list(r[4]) for r in row] for row in buckets]
+
+
+def recognize_frame(im):
+    """Read an H×W×3 uint8 BGR frame without moving or editing it.
+
+    The hand order, scores and [x, y, width, height] boxes are aligned.
+    All positions are in pixels of the input frame. Scores are image-match
+    measurements, not calibrated probabilities.
+    """
+    if not isinstance(im, np.ndarray) or im.dtype != np.uint8 or im.ndim != 3 or im.shape[2] != 3:
+        raise ValueError("请提供三通道的 BGR 图像。")
+    height, width = im.shape[:2]
+    if (
+        height < 350
+        or width < 640
+        or not 1.2 * height <= width <= 2.8 * height
+        or height * width > 20_000_000
+    ):
+        raise ValueError("等待完整横向牌桌。")
+    boxes = _boxes(im)
+    hand_boxes, scale, top = _hand_boxes(im, boxes)
+    warnings = []
+    if len(boxes) > 350:
+        raise ValueError("场景过于复杂。")
+    raw_hand = []
+    for box in hand_boxes:
+        name, score = _match(_orient(im, box))
+        if score < 0.72:
+            choices = [(name, score)] + [
+                _match(_orient(im, box, pad=p)) for p in (0.022, 0.065, 0.094)
+            ]
+            best, best_score = max(choices, key=lambda c: c[1])
+            if best_score > 0.73 and (name == best or sum(v == best for v, _ in choices) >= 2):
+                name, score = best, best_score
+        raw_hand.append((name, score))
+    if not raw_hand or sum(s > 0.56 for _, s in raw_hand) < max(1, len(raw_hand) / 2):
+        raise ValueError("未辨认出有效手牌。")
+    low = tuple(i for i, (_, s) in enumerate(raw_hand) if s < 0.66)
+    if low:
+        warnings.append(Issue("hand", 0, low))
+    hand = [r[0] for r in raw_hand]
+    concealed = []
+    groups = _melds(im, boxes, scale, top, hand_boxes, warnings, concealed)
+    calls = [sum(g, []) for g in groups]
+    size = len(hand) + 3 * len(groups[0])
+    if size not in (13, 14):
+        warnings.append(Issue("hand", 0))
+    dora = _dora(im, boxes, scale, top, warnings)
+    rivers, riichi, river_boxes = _rivers(im, boxes, scale, top, warnings)
+    visible = Counter(_normal(t) for t in hand + sum(calls, []) + sum(rivers, []) + dora)
+    excess = [name for name, total in visible.items() if total > 4]
+    if excess:
+        warnings.append(Issue("count"))
+    field, seat = read_winds(im, scale, top)
+    choices, unclear = read_choices(im, boxes, hand_boxes, scale)
+    return dict(
+        round=field,
+        seat=seat,
+        hand=_compact(hand),
+        melds=[_compact(g) for g in groups[0]],
+        concealedKan=concealed,
+        rivers=[_compact(r) for r in rivers],
+        calls=[_compact(c) for c in calls],
+        riichi=riichi,
+        dora=_compact(dora),
+        warnings=warnings,
+        boxes=[list(b) for b in hand_boxes],
+        scores=[float(s) for _, s in raw_hand],
+        enabled=tuple(bright_face(im, box) for box in hand_boxes),
+        choices=choices,
+        choice_uncertain=unclear,
+        river_boxes=river_boxes,
+    )

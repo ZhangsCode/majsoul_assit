@@ -1,0 +1,42 @@
+"""Compose recognition and a decision engine. Contains no Qt or Windows code."""
+
+from .contracts import Analysis, DecisionEngine, Observation, Recognizer
+from .validation import normalize_reply, validate_observation
+
+
+def unavailable(obs: Observation, message: str) -> Analysis:
+    return Analysis(obs, {"ok": False, "message": message})
+
+
+class Pipeline:
+    def __init__(self, reader: Recognizer, engine: DecisionEngine):
+        self.reader = reader
+        self.engine = engine
+
+    def process(self, frame, stamp: float) -> Analysis:
+        try:
+            obs = self.reader.read(frame, stamp)
+            if obs.status or obs.board is None:
+                return unavailable(obs, obs.status or "等待清晰牌桌")
+            validate_observation(obs, frame.shape[1], frame.shape[0])
+        except Exception as exc:
+            self.reset()
+            return unavailable(Observation(), "识别异常 · " + type(exc).__name__)
+        try:
+            reply = self.engine.decide(obs.board)
+            return Analysis(obs, normalize_reply(obs.board, reply))
+        except TimeoutError:
+            return unavailable(obs, "决策超时，下一帧重试")
+        except (ValueError, KeyError, TypeError, IndexError):
+            return unavailable(obs, "引擎结果与当前牌面不符")
+        except Exception as exc:
+            return unavailable(obs, "决策异常 · " + type(exc).__name__)
+
+    def reset(self):
+        self.reader.reset()
+
+    def close(self):
+        try:
+            self.reader.close()
+        finally:
+            self.engine.close()
