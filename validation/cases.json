@@ -83,6 +83,17 @@
     },
     "advice": {"action": "过", "indices": [], "source": "上家打八索"}
   },
+  "nine-terminals": {
+    "board": {
+      "hand": "1459m1349p6s24675z", "melds": [], "round": "E", "seat": "W", "dora": "9p",
+      "calls": ["", "", "", ""], "warnings": [], "rivers": ["", "", "1m", "9s"],
+      "actions": ["流局", "过"], "last": null
+    },
+    "advice": {
+      "action": "流局", "indices": [], "reason": "9种幺九无对，国士4向听，缺一索、九索、东、西",
+      "doraNames": ["一筒"], "doraCount": 1
+    }
+  },
   "right-east": {
     "board": {
       "hand": "34s11222z", "melds": ["666z", "234p"], "round": "E", "seat": "S", "dora": "9p",

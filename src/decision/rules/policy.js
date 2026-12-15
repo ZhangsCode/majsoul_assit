@@ -1,6 +1,7 @@
 /* A single visible snapshot in, a recommendation or status out. */
 'use strict';
 const MJ = require('./tiles.js');
+const opening = require('./opening.js');
 const {winNow, scoreWaits, windCases} = require('./score.js');
 const LEVEL = ['现物','较低','中等','较高'];
 const fail = message => ({ok:false, message});
@@ -34,7 +35,9 @@ function victory(s, buttons, hand, melds, size) {
   let tile = draw ? hand.at(-1) : null;
   if (!draw && s.last?.tile) {
     const last = MJ.parse(s.last.tile);
-    if (last.length===1 && a.rows[0].waits.some(w=>w.tile===MJ.base(last[0]))) tile=last[0];
+    if (last.length!==1 || !a.rows[0].waits.some(w=>w.tile===MJ.base(last[0])))
+      return fail('请核对和牌与来牌');
+    tile=last[0];
   }
   return {ok:true, action:draw?'自摸':'荣和',
     tile:tile===null?'':MJ.code(tile), name:tile===null?'':MJ.name(tile),
@@ -182,6 +185,9 @@ function advise(s) {
   const buttons = new Set(Array.isArray(s.actions) ? s.actions : []);
   if (buttons.has('荣和') || buttons.has('自摸')) return victory(s,buttons,hand,melds,size);
   if (s.riichi?.[0]) return fail('已立直，停止提示');
+  const offer = buttons.has('流局');
+  const shape = !melds.length ? opening.orphans(hand) : null;
+  if (offer && (!shape || !opening.validOffer(s,buttons,hand,shape))) return fail('复核九种九牌条件');
   if (size===13) {
     if (buttons.has('吃') || buttons.has('碰') || buttons.has('杠')) {
       let dora=warnings.some(w=>w.kind==='dora')?'':s.dora || '';
@@ -258,10 +264,27 @@ function advise(s) {
     }
   }
   if (a.shanten < 0) return fail('牌形已完成');
+  const special = shape && shape.kinds >= 9;
+  const dead = special && opening.blocked(shape,input);
+  // A missing terminal with four public copies can never complete kokushi.
+  // Recalculate the best alternative, including its actual improving tiles.
+  if (dead) a = MJ.analyze(input,{allowKokushi:false});
+  if (offer && buttons.has('立直') && a.rows[0].shanten !== 0) return fail('复核立直选项');
+  if (offer && (a.rows[0].shanten > 2 || !a.rows[0].total)) {
+    if (buttons.has('立直') || warnings.length || invalid.size) return fail('复核九种九牌与可见牌');
+    const missing = shape.missing.map(MJ.name).join('、');
+    return {ok:true, action:'流局', indices:[], partial, ...bonuses(a),
+      reason:dead ? '国士缺牌已见尽，建议流局' : opening.reason(shape) + (missing ? '，缺' + missing : '')};
+  }
   const threats = [1,2,3].filter(i=>riichi[i]);
   const reliable = threats.every(i=>rivers[i].length && !uncertain.has(i));
   if (!reliable) partial = true;
-  if (size===13) return {...waiting(s,input,a.rows[0],partial),...bonuses(a)};
+  if (size===13) {
+    const result = waiting(s,input,a.rows[0],partial);
+    if (special && !dead && shape.shanten === a.shanten && a.shanten <= 2)
+      result.yakuHint = opening.hint(shape);
+    return {...result,...bonuses(a)};
+  }
   // When several opponents have declared, "现物" requires safety against
   // all of them. Use the highest individual risk, never a probability.
   const danger = r => reliable && threats.length ?
@@ -269,10 +292,18 @@ function advise(s) {
   const rank=(x,y) => x.shanten-y.shanten || y.total-x.total ||
     Number(x.furiten)-Number(y.furiten) || danger(x)-danger(y) || x.doraLoss-y.doraLoss;
   const rows = a.rows.sort(rank);
-  const yakuHint=scoreTie(s,input,hand,rows,rank);
+  let yakuHint=scoreTie(s,input,hand,rows,rank);
   const row = rows[0];
+  const route = special && row.shanten <= 2 ? opening.route(hand,row,dead) : '';
+  if (route === '国士无双') {
+    const kept = hand.slice();
+    kept.splice(kept.lastIndexOf(row.tile),1);
+    yakuHint = opening.hint(opening.orphans(kept));
+  }
+  if (offer && route !== '国士无双') yakuHint = '保留' + route + '，' + opening.reason(shape);
   let kanReason='';
-  if (buttons.has('杠')) {
+  if (buttons.has('杠') && (offer || route==='国士无双')) kanReason='保留特殊牌型，先不杠';
+  else if (buttons.has('杠')) {
     if (s.left===0 || s.lastTile) kanReason='牌山已空，不能补摸';
     else if (MJ.parse(input.dora).length>=5) kanReason='已有四杠，不能再杠';
     else if (threats.length) kanReason='他家立直，开杠可能助攻';
@@ -282,7 +313,8 @@ function advise(s) {
       kanReason=kan.kanReason;
     }
   }
-  const reachReason=buttons.has('立直') ? reach(s,input,row,hand,threats) : '';
+  const reachReason=buttons.has('立直') && !(offer && route==='国士无双') ?
+    reach(s,input,row,hand,threats) : '';
   const action = reachReason.startsWith('立直') ? '立直' : '打';
   const risk = reliable && threats.length ? LEVEL[danger(row)] : '';
   const safe = danger(row)>0 ? rows.find(r=>!danger(r)) : null;
@@ -302,6 +334,7 @@ function advise(s) {
     doraLoss:row.doraLoss, doraReason:lossNote(rows,danger),
     ...(row.shanten===0 ? {waitNames:row.uke.map(u=>MJ.name(u.tile))} : {}),
     ...(yakuHint ? {yakuHint} : {}),
+    ...(offer && action==='打' ? {declinedDraw:true,route} : {}),
     ...(row.shanten===0 && buttons.has('立直') && action==='打' ? {declinedReach:true} : {}),
     ...(kanReason ? {declinedKan:true,kanReason} : {})};
 }

@@ -6,9 +6,9 @@ import numpy as np
 from core.contracts import Issue
 
 from .choices import bright_face, read_choices
-from .grid import fit_hand_cells, hand_grid, red_glint, river_grid, river_tints
+from .grid import fit_hand_cells, hand_grid, red_glint, reflected_face, river_grid, river_tints
 from .melds import _melds
-from .tiles import _boxes, _check_bamboo, _check_man, _match, _normal, _orient
+from .tiles import _boxes, _check_bamboo, _check_man, _match, _normal, _orient, paper_visible
 from .winds import read_winds
 
 
@@ -120,6 +120,9 @@ def _rivers(im, boxes, scale, top, warnings):
             expected = (0.032 + 0.034 * (v - 0.28)) * (1.28 if sideways else 1.0)
         else:
             continue
+        # Blue hover paper was color-corrected by river_tints above.
+        if not paper_visible(im, box):
+            continue
         # Ignore the bevel below the tile, especially on the last row.
         h = min(h, round(expected * scale))
         face = _orient(im, (x, y, w, h), -seat, shear, pad=0.04)
@@ -179,6 +182,8 @@ def recognize_frame(im):
     for box in hand_boxes:
         face = _orient(im, box)
         name, score = red_glint(face) or _match(face)
+        if score < 0.78:
+            name, score = reflected_face(face) or (name, score)
         if score < 0.72:
             choices = [(name, score)] + [
                 _match(_orient(im, box, pad=p)) for p in (0.022, 0.065, 0.094)

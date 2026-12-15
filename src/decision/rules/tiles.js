@@ -2,7 +2,7 @@
 'use strict';
 const SUITS = 'mpsz';
 const HONORS = '东南西北白发中';
-const TERMS = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
+const TERMS = Object.freeze([0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33]);
 const seats = ['自家', '下家', '对家', '上家'];
 function check(pass, msg) {
   if (!pass) throw new Error(msg);
@@ -90,7 +90,7 @@ function suitCosts(c, locked, offset, maxMelds) {
   for (let k = 0; k < out.length; ++k) out[k] = visit(0, 0, 0, k >> 1, k & 1);
   return out;
 }
-function solver(open, locked = new Uint8Array(34)) {
+function solver(open, locked = new Uint8Array(34), allowKokushi = true) {
   const target = 4 - open, size = 2 * (target + 1);
   const tables = [new Map(), new Map(), new Map(), new Map()];
   return function solve(c) {
@@ -127,7 +127,8 @@ function solver(open, locked = new Uint8Array(34)) {
       if (c[t] > 0) terms++;
       if (c[t] > 1) termPair = 1;
     }
-    return Math.min(normal, 6 - pairs + Math.max(0, 7 - different), 13 - terms - termPair);
+    return Math.min(normal, 6 - pairs + Math.max(0, 7 - different),
+                    allowKokushi ? 13 - terms - termPair : INF);
   };
 }
 function shanten(tiles, open = 0) {
@@ -199,7 +200,7 @@ function risk(tile, river, seen, declared) {
   else notes.push((declared ? '对方已立直，' : '') + '无现物、筋或壁保护，两面听仍可能成立');
   return {level: blocked || oneChance.length || r === 1 || r === 9 ? 2 : 3, reason: notes.join('，')};
 }
-function analyze(state) {
+function analyze(state, {allowKokushi = true} = {}) {
   check(state && typeof state === 'object', '请先录入牌局');
   function read(s, label) {
     try {return parse(s ?? '');}
@@ -233,7 +234,7 @@ function analyze(state) {
   const doraValue = t => dora.filter(dt => dt === base(t)).length + Number(t >= 34);
   const doraCount = hand.concat(calls[0]).reduce((sum, t) => sum + doraValue(t), 0);
   const locked = counts(calls[0]);
-  const solve = solver(melds.length, locked);
+  const solve = solver(melds.length, locked, allowKokushi);
   const c = counts(hand), current = solve(c);
   const candidates = inPlay === 14 ? [...new Set(hand)] : [null];
   const rows = candidates.map(tile => {
@@ -265,4 +266,4 @@ function analyze(state) {
   rows.sort((a, b) => a.shanten - b.shanten || b.total - a.total || Number(a.furiten) - Number(b.furiten) || a.doraLoss - b.doraLoss || base(a.tile) - base(b.tile));
   return {shanten: current, rows, dora, doraCount};
 }
-module.exports = Object.freeze({parse, code, base, name, pack, counts, nextDora, shanten, analyze});
+module.exports = Object.freeze({parse, code, base, name, pack, counts, nextDora, shanten, analyze, TERMS});

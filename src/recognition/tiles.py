@@ -11,6 +11,16 @@ def _normal(name):
     return name.replace("0", "5")
 
 
+def paper_visible(im, box):
+    """Reject pale, saturated background artwork enclosed by the brushwork."""
+    x, y, w, h = box
+    face = im[y : y + h : 2, x : x + w : 2]
+    if not face.size:
+        return False
+    neutral = (np.ptp(face, axis=2) < 32) & (face.min(axis=2) >= 155)
+    return bool(neutral.mean() >= 0.15)
+
+
 def _signature(bgr):
     """Contrast, ink silhouette and color-channel evidence at a common size."""
     raw = bgr.astype(np.float32)

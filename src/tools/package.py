@@ -29,6 +29,8 @@ DOCS = (
     "docs/board.png",
     "docs/grid.png",
     "docs/right-east.png",
+    "docs/nine-terminals.png",
+    "docs/action-rows.png",
     "docs/engine.png",
     "docs/sequence.png",
 )

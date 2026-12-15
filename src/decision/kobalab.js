@@ -6,6 +6,7 @@
 const Shoupai = require('./vendor/majiang-core/shoupai');
 const {xiangting, tingpai} = require('./vendor/majiang-core/xiangting');
 const MJ = require('./rules/tiles');
+const {orphans} = require('./rules/opening');
 const rules = require('./rules/policy');
 
 const toCore = t => MJ.code(t).split('').reverse().join('');
@@ -17,6 +18,7 @@ function simpleDiscard(state) {
       state.actions?.length || state.riichi?.some(Boolean) ||
       state.warnings?.length || !state.dora || state.last) return null;
   const ownCounts = MJ.counts(hand);
+  if (orphans(hand).kinds >= 9) return null; // same plan after passing a draw offer
   if (ownCounts.includes(4)) return null; // do not count a fifth tile in unusual shapes
   if (xiangting(new Shoupai(hand.map(toCore))) < 0) return null;
 

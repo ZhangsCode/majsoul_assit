@@ -12,6 +12,37 @@ import numpy as np
 from .tiles import _match, _orient
 
 
+def reflected_face(face):
+    """Recover printed ink under the moving diagonal highlight on dora.
+
+    Estimate the band on the normalized face. Pixels outside the band keep
+    their original colors. Pure white pixels contain no recoverable detail.
+    Require a strong template result and agreement across two exposure gains.
+    """
+    h, w = face.shape[:2]
+    bright = face.min(axis=2) > 239
+    if not 0.012 < bright.mean() < 0.42:
+        return None
+    y, x = np.indices((h, w))
+    axis = x + (0.69 * w / h) * y
+    lo, hi = np.percentile(axis[bright], (1, 99))
+    if not 0.09 * w < hi - lo < 0.53 * w:
+        return None
+    band = np.maximum(0, 1 - abs(axis - (lo + hi) / 2) / (0.71 * (hi - lo)))
+    gray = cv2.cvtColor(face, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    fade = band * np.clip((255 - gray) / 35, 0, 1)
+    reads = []
+    for gain in (85, 110):
+        corrected = np.clip(face - gain * fade[:, :, None], 0, 223).astype(np.uint8)
+        # The top bevel is darker than the paper and has no printed ink.
+        corrected[: round(0.08 * h)] = 222
+        reads.append(_match(corrected))
+    (a, q), (b, s) = reads
+    if a == b and a != "5z" and min(q, s) >= 0.75 and max(q, s) >= 0.81:
+        return a, min(q, s)
+    return None
+
+
 def red_glint(face):
     """Recover a red five from chroma when diagonal white light washes out the ink."""
     b, g, r = cv2.split(face.astype(np.int16))

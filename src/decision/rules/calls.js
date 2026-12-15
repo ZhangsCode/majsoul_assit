@@ -2,6 +2,7 @@
  * only. It neither discovers action buttons nor interacts with a game. */
 'use strict';
 const MJ = require('./tiles.js');
+const opening = require('./opening.js');
 const {winNow, windCases} = require('./score.js');
 const {parse,pack,base,name,analyze}=MJ;
 const fail=message=>({ok:false,message});
@@ -112,6 +113,11 @@ function respond(s) {
   const opts=choices(hand,last[0],from,allowed);
   if (!opts.length) return fail('鸣牌按钮与来牌不符');
   if (before.shanten===0) return pass('已听牌，保留原听口');
+  if (!groups.length && before.shanten <= 2) {
+    const shape = opening.orphans(hand);
+    if (shape.shanten === before.shanten && !opening.blocked(shape,src))
+      return pass('保持门清，继续做国士无双');
+  }
   const threats=[1,2,3].filter(i=>riichi[i]);
   if (threats.length>1 || threats.some(i=>!rivers[i].length || warnings.some(w=>w.kind==='river' && w.seat===i)))
     return pass('已有立直，谨慎防守');

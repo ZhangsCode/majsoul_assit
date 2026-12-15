@@ -5,7 +5,7 @@ from statistics import median
 import numpy as np
 from core.contracts import Choice
 
-from .tiles import _match, _orient
+from .tiles import _match, _orient, paper_visible
 
 
 def bright_face(frame, box):
@@ -41,6 +41,7 @@ def read_choices(im, boxes, hand, scale):
             and 0.073 * scale < edge - (y + 0.5 * h) < 0.289 * scale
             and y + h < edge - 0.012 * scale
             and bright_face(im, b)
+            and paper_visible(im, b)
         ):
             continue
         options.append(b)

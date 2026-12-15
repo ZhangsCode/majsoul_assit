@@ -8,7 +8,7 @@ from core.contracts import Analysis, Board, Box, unpack
 
 from .guards import (
     CALLS,
-    WINS,
+    ROUND_END,
     Wait,
     advice,
     base,
@@ -258,10 +258,13 @@ class Planner:
         old = m.before
         same_winds = (old.round, old.seat) == (b.round, b.seat)
         same_hand = b.hand == old.hand and group_keys(old) == group_keys(b)
-        if m.action in WINS:
+        if m.action in ROUND_END:
             need(
-                not WINS.intersection(b.actions)
-                and not same_hand
+                not same_hand
+                and (
+                    not ROUND_END.intersection(b.actions)
+                    or ("流局" in b.actions and not b.rivers[0] and not b.melds)
+                )
                 and (not same_winds or sum(len(unpack(r)) for r in b.rivers) <= 3),
                 "等待下一局",
             )
@@ -336,7 +339,7 @@ class Planner:
             if age < 0:
                 self.cancel_offer("等待新画面", invalidate_selection=True)
                 return None
-            if age > TRANSITION_LIMIT and self.pending.step.move.action not in WINS:
+            if age > TRANSITION_LIMIT and self.pending.step.move.action not in ROUND_END:
                 self.interrupt("上一步未确认，复核当前牌桌")
         width, height = size
         try:
@@ -359,6 +362,16 @@ class Planner:
             self.cancel_offer("本帧未通过校验", invalidate_selection=True)
             return None
         self.current = step
+        menu = ()
+        if len(lay.marks) > 3:
+            x0, y0, _ = lay.marks["过"]
+            s = min(height, width * 9 / 16)
+            menu = tuple(
+                sorted(
+                    (name, round((x0 - x) / (0.267 * s)), round((y0 - y) / (0.12 * s)))
+                    for name, (x, y, _) in lay.marks.items()
+                )
+            )
         key = (
             step.key,
             b.hand,
@@ -366,6 +379,7 @@ class Planner:
             b.last,
             b.riichi,
             tuple(sorted(b.actions)),
+            menu,
             lay.enabled,
             tuple(c.tiles for c in lay.choices),
             size,

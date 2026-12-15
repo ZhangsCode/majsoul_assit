@@ -24,6 +24,9 @@ def board(hand):
         x = 271 + i * 88 + (27 if i == 13 else 0)
         pic = tile(t)
         pic[16:36, 60:78] = 222
+        if t == "5z":
+            # The reference white dragon has a red V printed nearer the center.
+            pic[16:36, 40:57] = 222
         frame[896:1024, x : x + 85] = cv.resize(
             pic[15:127, 2:78], (85, 128), interpolation=cv.INTER_AREA
         )
@@ -129,13 +132,14 @@ class TestRecognition(unittest.TestCase):
             recognize_frame(blank)
 
     def test_actions(self):
-        self.assertEqual(set(patterns()), {"吃", "碰", "杠", "过", "立直", "自摸", "荣和"})
+        self.assertEqual(set(patterns()), {"吃", "碰", "杠", "过", "立直", "自摸", "荣和", "流局"})
         for label, expected in [
             ("槓", "杠"),
             ("跳過", "过"),
             ("立直", "立直"),
             ("自摸", "自摸"),
             ("榮和", "荣和"),
+            ("流局", "流局"),
         ]:
             buttons = decode_labels([dict(text=label, x=10, y=5, w=61 * len(label), h=60)])
             self.assertIn(expected, buttons)

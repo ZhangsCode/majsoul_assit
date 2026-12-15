@@ -8,6 +8,7 @@ from core.contracts import unpack
 from execution.planner import Planner
 from execution.visual import matches
 from recognition.actions import button_matches, patterns
+from recognition.menu import read_menu
 from recognition.table import recognize_frame
 from test_recognition import board, tile
 from test_execution import position, read, SIZE
@@ -114,3 +115,43 @@ class TestClickFrames(unittest.TestCase):
             self.assertFalse(
                 [name for name, (value, _) in res.items() if name != k and value > 0.65]
             )
+
+    def test_missing_or_duplicate_cells_cannot_authorize_a_menu(self):
+        for extra in ["吃", "碰"]:
+            field = np.full((290, 1372), 74, np.uint8)
+            for x, y, key in [(866, 193, "过"), (604, 193, "吃"), (866, 75, extra)]:
+                raw = cv2.resize(patterns()[key], None, fx=1 / 0.46, fy=1 / 0.46)
+                h, w = raw.shape
+                field[y - h // 2 : y - h // 2 + h, x - w // 2 : x - w // 2 + w] = raw
+            marks, _, uncertain = read_menu(cv2.cvtColor(field, cv2.COLOR_GRAY2BGR), field)
+            self.assertIn("过", marks)
+            self.assertTrue(uncertain)
+        blank = np.full_like(field, 72)
+        self.assertIsNone(read_menu(cv2.cvtColor(blank, cv2.COLOR_GRAY2BGR), blank))
+
+    def test_covered_skip_must_not_drop_upper_controls(self):
+        for x in (604, 866):
+            field = np.full((290, 1372), 74, np.uint8)
+            for cx, cy, key in [(604, 193, "杠"), (342, 193, "碰"), (x, 75, "吃")]:
+                raw = cv2.resize(patterns()[key], None, fx=1 / 0.46, fy=1 / 0.46)
+                h, w = raw.shape
+                field[cy - h // 2 : cy - h // 2 + h, cx - w // 2 : cx - w // 2 + w] = raw
+            self.assertEqual(
+                read_menu(cv2.cvtColor(field, cv2.COLOR_GRAY2BGR), field),
+                ({}, frozenset(), True),
+            )
+
+    def test_upper_row_appears_during_aim(self):
+        b = position("19m19p19s1234z5678m", actions=("流局", "过"))
+        result = read(b, "流局", [], None)
+        planner = Planner()
+        planner.observe(result, SIZE, 1)
+        step = planner.observe(result, SIZE, 1.25)
+        self.assertIsNotNone(step)
+        img = board(unpack(b.hand))[23:].copy()
+        layout = result.observation.layout
+        self.assertTrue(matches(img, img, layout, step))
+        for x in (1009, 1276):
+            different = img.copy()
+            different[600:682, x - 92 : x + 92] = [40, 197, 237]
+            self.assertFalse(matches(img, different, layout, step, hover=True))

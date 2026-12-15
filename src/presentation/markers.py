@@ -82,11 +82,28 @@ def paint(p, sz, item, details=True, safety=True):
         pointer(x, y - 4, "#B7DBFF", False)
         chip(x, y - 34, "安", "#B7DBFF", 14)
     actionkey = "杠" if a in ("暗杠", "加杠") else a
-    if a == "打" and (item.get("declinedKan") or item.get("declinedReach")):
+    if a == "打" and (
+        item.get("declinedKan") or item.get("declinedReach") or item.get("declinedDraw")
+    ):
         actionkey = "过"
     if actionkey != "打" and actionkey in item["marks"]:
         x, y, ht = item["marks"][actionkey]
-        pointer(x / factor, (y - ht * 0.65) / factor - 7, GOLD)
+        if len(item["marks"]) > 3:
+            # An arrow above a lower button can cover a different action
+            # on the upper row. Outline only the selected cell instead.
+            s = min(w * 9 / 16, h)
+            bounds = QRectF(
+                (x - 0.116 * s) / factor,
+                (y - 0.054 * s) / factor,
+                0.232 * s / factor,
+                0.108 * s / factor,
+            )
+            p.setBrush(Qt.NoBrush)
+            for ink, stroke in ((INK, 5), (GOLD, 3)):
+                p.setPen(QPen(QColor(ink), stroke))
+                p.drawRoundedRect(bounds, 12, 12)
+        else:
+            pointer(x / factor, (y - ht * 0.65) / factor - 7, GOLD)
     # Keep the strip above the opposite player's melds. Capturing an earlier
     # caption over those tiles would corrupt visible counts on the next tick.
     # On a 960px client the top edge of a meld can start at y=16.
@@ -99,7 +116,9 @@ def paint(p, sz, item, details=True, safety=True):
     if details:
         if item.get("previous"):
             pieces.append(("刚才  " + item["previous"], "#fff9eb", 14, False))
-        elif explanation(item) and (a != "等待" or item.get("shanten") == 0):
+        elif explanation(item) and (
+            a != "等待" or item.get("shanten") == 0 or item.get("yakuHint")
+        ):
             pieces.append((explanation(item), "#fff9eb", 14, False))
         if subtext(item):
             pieces.append((subtext(item), "#e4f3e9", 14, False))

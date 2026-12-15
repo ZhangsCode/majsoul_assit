@@ -3,9 +3,15 @@
 import argparse
 import hashlib
 from pathlib import Path
+import sys
 
 import cv2
 import numpy as np
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from recognition.menu import win_ink
 
 CHECKSUMS = {
     "hu": "5f776528462559c30baffb74a4f0202b5858f23defabbe5ffd1d6d78373010ba",
@@ -25,6 +31,11 @@ def descriptors(folder):
         region = tile[max(0, y - 11) : y + h + 11, x - 10 : x + w + 10].copy()
         region[region < 5] = 66
         features[name] = cv2.resize(region, None, fx=0.422, fy=0.422, interpolation=cv2.INTER_AREA)
+        color = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        ink = win_ink(color, "荣和" if name == "hu" else "自摸")
+        features[name + "_ink"] = cv2.resize(
+            ink, None, fx=0.422, fy=0.422, interpolation=cv2.INTER_AREA
+        )
     return features
 
 

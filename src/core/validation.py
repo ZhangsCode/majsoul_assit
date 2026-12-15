@@ -16,6 +16,7 @@ COUNTS = {
     "等待": 0,
     "自摸": 1,
     "荣和": 0,
+    "流局": 0,
 }
 CALLS = {"吃", "碰", "杠"}
 
@@ -77,6 +78,23 @@ def _base(code):
     return code.replace("0", "5")
 
 
+def nine_terminals(board: Board) -> bool:
+    """The first uninterrupted draw and at least nine distinct terminal/honor faces."""
+    hand = unpack(board.hand)
+    return (
+        len(hand) == 14
+        and not board.melds
+        and not any(board.calls)
+        and not board.last
+        and not board.riichi[0]
+        and not board.rivers[0]
+        and all(len(unpack(r)) <= 1 for r in board.rivers)
+        and len(unpack(board.dora)) <= 1
+        and len({t for t in hand if t[1] == "z" or t[0] in "19"}) >= 9
+        and {"流局", "过"} <= set(board.actions) <= {"流局", "过", "杠", "立直"}
+    )
+
+
 def _call(board, action, indices, hand, reply):
     last = board.last
     require(last is not None and last.seat in (1, 2, 3))
@@ -111,7 +129,13 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
     hand = unpack(board.hand)
     buttons = set(board.actions)
     require(not board.riichi[0] or action in ("自摸", "荣和"))
-    if action in ("自摸", "打", "暗杠", "加杠", "立直"):
+    if buttons & {"自摸", "荣和"}:
+        require(buttons & {"自摸", "荣和"} == {action})
+    elif "流局" in buttons:
+        require(nine_terminals(board) and action in ("流局", "打", "立直"))
+        if action == "打":
+            require(reply.get("declinedDraw") is True)
+    if action in ("自摸", "打", "暗杠", "加杠", "立直", "流局"):
         require(board.size == 14 and not buttons.intersection({"吃", "碰", "荣和"}))
     else:
         require(board.size == 13)
@@ -121,6 +145,8 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         require(("杠" if action in ("暗杠", "加杠") else action) in buttons)
     if action == "立直":
         require(all(board.concealed_kan))
+    if action == "流局":
+        require("立直" not in buttons and not reply.get("tile") and reply.get("index") is None)
     indices = reply.get("indices")
     index = reply.get("index")
     if indices is None:
@@ -187,7 +213,7 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         require(len(unpack(result["tile"])) == 1)
     if "followTile" in result or "followName" in result:
         require(action in ("吃", "碰"))
-    for key in ("partial", "declinedKan", "declinedReach"):
+    for key in ("partial", "declinedKan", "declinedReach", "declinedDraw"):
         if key in reply:
             require(type(reply[key]) is bool)
             result[key] = reply[key]
@@ -195,6 +221,11 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         require(action == "打" and "立直" in buttons)
     if result.get("declinedKan"):
         require(action in ("打", "立直") and "杠" in buttons)
+    if result.get("declinedDraw"):
+        require(action == "打" and nine_terminals(board))
+        if "route" in reply:
+            require(reply["route"] in ("国士无双", "七对子", "普通型"))
+            result["route"] = reply["route"]
     for key, minimum, maximum in (
         ("shanten", -1, 13),
         ("kinds", 0, 34),

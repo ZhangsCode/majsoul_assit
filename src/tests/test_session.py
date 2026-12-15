@@ -183,6 +183,19 @@ class TestSession(unittest.TestCase):
         self.s.review()
         self.assertFalse(self.s.retry.isActive())
 
+    def test_unresolved_opening_or_partial_menu_uses_fast_retry(self):
+        self.s.review()
+        for b, status in (
+            (Board("1459m1349p6s24675z", actions=("流局", "过")), ""),
+            (Board("2344456m234p457s"), "操作待确认"),
+        ):
+            f = Future()
+            f.set_result(Analysis(Observation(b, status=status), {"ok": False}))
+            self.s.finish((self.s.epoch, self.now, self.rect, f))
+            self.assertTrue(self.s.retry.isActive())
+            self.assertLess(self.s.retry.interval(), 300)
+            self.s.retry.stop()
+
     def test_modal_cancels_legacy_controller_without_hold(self):
         player = StubController()
         self.s.player = player

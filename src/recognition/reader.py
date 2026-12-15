@@ -91,7 +91,11 @@ class TableReader:
                         if conflict
                         else f"没看清{SEATS[glow['seat']]}刚打的牌" if glow else "没看清谁刚出了牌"
                     )
-            if active == {"过"}:
+            if (
+                active == {"过"}
+                or (self.buttons.mode == "按钮网格" and self.buttons.uncertain)
+                or ("流局" in active and ("过" not in active or self.buttons.uncertain))
+            ):
                 status = "操作待确认"
             if data["choices"]:
                 status = "请选择鸣牌组合"

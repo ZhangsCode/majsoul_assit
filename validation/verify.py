@@ -45,13 +45,20 @@ def main():
             runs += count
             print(f"OK   {profile} / {count} pipeline runs", flush=True)
             if args.full:
-                from sequences import check_sequences, check_wins
+                from sequences import (
+                    check_dora_motion,
+                    check_partial_menus,
+                    check_sequences,
+                    check_wins,
+                )
 
                 n, k = check_sequences(pipe, profile)
                 frames += n
                 clicks += k
                 if profile == "rules":
                     check_wins(pipe)
+                    check_dora_motion(pipe)
+                    check_partial_menus(pipe)
         finally:
             pipe.close()
     if args.full:

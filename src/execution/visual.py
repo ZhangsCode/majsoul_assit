@@ -15,6 +15,33 @@ def _red_ink(tile):
     return np.mean(tint > np.median(tint[paper]) + 44)
 
 
+def _same_centered_pip(a, b, first, second):
+    """A glint may shift across the same central red pip before a button press."""
+    h, w = first.shape
+    y, x = np.indices((h, w))
+    center = (x / w - 0.5) ** 2 + (1.5 * (y / h - 0.56)) ** 2 < 0.33**2
+    for mask in (first, second):
+        if not 0.18 < mask[center].mean() < 0.55 or mask[~center].mean() > 0.006:
+            return False
+    if np.count_nonzero(first & second) < 0.54 * np.count_nonzero(first | second):
+        return False
+    glint = False
+    edges = []
+    for face in (a, b):
+        bright = face.min(axis=2) > 235
+        if bright.mean() > 0.01:
+            lo, hi = np.percentile((x + 0.46 * y)[bright], (2, 98))
+            if hi - lo > 0.62 * w:
+                return False
+            glint = True
+        gray = cv2.cvtColor(face, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        detail = (gray - cv2.GaussianBlur(gray, (0, 0), max(1, 0.043 * w)))[~center]
+        if np.std(detail) < 13:
+            return False
+        edges.append(detail / np.linalg.norm(detail))
+    return glint and float(edges[0] @ edges[1]) > 0.79
+
+
 def _same_red_glint(before, current, box):
     """Only allow a diagonal reflection on the same stationary non-target red tile."""
     x, y, w, h = box
@@ -29,7 +56,7 @@ def _same_red_glint(before, current, box):
 
     first, second = red(a), red(b)
     if min(first.mean(), second.mean()) < 0.10:
-        return False
+        return _same_centered_pip(a, b, first, second)
     if np.count_nonzero(first & second) < 0.75 * np.count_nonzero(first | second):
         return False
     # The white band travels across the same face. Out-of-band pixels must
@@ -160,6 +187,24 @@ def matches(reference, current, layout, step, *, hover=False):
             d = round(0.38 * t)
             if not _piece(old, new, (x - d, y - d, 2 * d, 2 * d), limit=0.77):
                 return False
+        # A new action can appear above the old ones during a staggered
+        # animation. Do not execute the previous plan before reading it.
+        if "过" in layout.marks:
+            x, y, _ = layout.marks["过"]
+            for col, row in ((0, 1), (1, 1)):
+                cx, cy = round(x - col * 0.267 * s), round(y - row * 0.12 * s)
+                if any(
+                    abs(cx - u) < 0.06 * s and abs(cy - v) < 0.05 * s
+                    for u, v, _ in layout.marks.values()
+                ):
+                    continue
+                dx, dy = round(0.074 * s), round(0.032 * s)
+                diff = cv2.absdiff(
+                    old[cy - dy : cy + dy, cx - dx : cx + dx],
+                    new[cy - dy : cy + dy, cx - dx : cx + dx],
+                )
+                if not diff.size or np.mean(diff > 42) > 0.075:
+                    return False
     elif step.kind == "choice":
         if not all(
             _piece(old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current))

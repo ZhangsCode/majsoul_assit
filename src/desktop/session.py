@@ -29,7 +29,7 @@ class Session(QObject):
         player: Controller | None = None,
         locate=foreground,
         grab=capture,
-        clock=time.monotonic
+        clock=time.monotonic,
     ):
         super().__init__()
         self.pipeline = pipeline
@@ -185,8 +185,12 @@ class Session(QObject):
             result = self.player.process(rect, result, stamp, source[0])
         elif isinstance(result, Analysis) and not result.reply.get("ok"):
             board = result.observation.board
-            if board and board.size == 13 and set(board.actions) & {"吃", "碰", "杠", "荣和"}:
-                # Don't sample the same phase of a one-second pulsing highlight.
+            if board and (
+                result.observation.status == "操作待确认"
+                or "流局" in board.actions
+                or (board.size == 13 and set(board.actions) & {"吃", "碰", "杠", "荣和"})
+            ):
+                # Catch menus mid-animation and avoid sampling the same dim pulse.
                 self.retry.start(RECHECK_MS)
         self.view.present(rect, result)
 

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 SEATS = ("自家", "下家", "对家", "上家")
 WINDS = ("E", "S", "W", "N")
-ACTIONS = ("吃", "碰", "杠", "过", "立直", "自摸", "荣和")
+ACTIONS = ("吃", "碰", "杠", "过", "立直", "自摸", "荣和", "流局")
 PROTOCOL_VERSION = 1
 Box = tuple[int, int, int, int]  # client x, y, width, height
 Mark = tuple[int, int, int]  # button center x, y, text height

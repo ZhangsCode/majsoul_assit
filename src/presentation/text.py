@@ -82,6 +82,11 @@ def caption(item):
         return item["message"]
     if a == "过":
         return "跳过"
+    if a == "流局":
+        return "九种九牌 · 流局"
+    if item.get("declinedDraw"):
+        route = item.get("route", "继续")
+        return "跳过 · " + route + "  →  打" + n
     if item.get("declinedKan"):
         return "不杠  →  " + ("立直" if a == "立直" else "") + "打" + n
     if item.get("declinedReach"):

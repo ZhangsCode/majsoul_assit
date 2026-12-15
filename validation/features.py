@@ -17,6 +17,7 @@ def buttons():
         "pon": ("north-dora", (952, 741, 1050, 829), (44, 40)),
         "kan": ("decline-kan", (952, 741, 1050, 829), (44, 40)),
         "reach": ("riichi", (936, 739, 1090, 829), (69, 40)),
+        "abort": ("nine-terminals", (928, 739, 1086, 829), (71, 40)),
     }
     result = {}
     for key, (name, (x, y, r, b), size) in regions.items():

@@ -6,9 +6,10 @@ from statistics import median
 from math import isfinite
 
 from core.contracts import Analysis, Board, Layout, unpack
-from core.validation import normalize_reply, validate_observation
+from core.validation import nine_terminals, normalize_reply, validate_observation
 
 WINS = {"荣和", "自摸"}
+ROUND_END = WINS | {"流局"}
 CALLS = {"吃", "碰", "杠", "暗杠", "加杠"}
 FACES = tuple(d + s for s in "mpsz" for d in ("1234567" if s == "z" else "123456789"))
 ORPHANS = frozenset(t for t in FACES if t[1] == "z" or t[0] in "19")
@@ -65,6 +66,41 @@ def tenpai(hand, melds):
     return any(fixed.count(t) < 4 and complete(hand + [t]) for t in FACES)
 
 
+def _check_menu(marks, center, low_edge, scale):
+    """Verify complete rows independently of the reader and action ordering."""
+    if not marks:
+        return
+    s = scale
+    for x, y, h in marks.values():
+        need(
+            all(type(z) is int for z in (x, y, h))
+            and -0.54 * s < x - center < 0.52 * s
+            and 0.173 * s < low_edge - y < 0.423 * s
+            and 0.034 * s < h < 0.13 * s
+            and h < x < center * 2 - h,
+            "检查按钮位置",
+        )
+    if "过" not in marks:
+        need(
+            len(marks) == 1 and low_edge - next(iter(marks.values()))[1] < 0.33 * s,
+            "检查操作区布局",
+        )
+        return
+    right, bottom, _ = marks["过"]
+    need(
+        0.245 * s < right - center < 0.385 * s and 0.18 * s < low_edge - bottom < 0.30 * s,
+        "检查跳过位置",
+    )
+    cells = set()
+    for x, y, _ in marks.values():
+        dx, dy = (right - x) / s, (bottom - y) / s
+        col, row = round(dx / 0.267), round(dy / 0.12)
+        need(abs(dx - col * 0.267) < 0.050 and abs(dy - row * 0.12) < 0.041, "检查按钮间距")
+        cells.add((col, row))
+    order = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1)]
+    need(len(cells) == len(marks) and cells == set(order[: len(marks)]), "检查操作区布局")
+
+
 def table(result: Analysis, width: int, height: int):
     """Only a registered four-player table and a reliable physical row qualify."""
     obs = result.observation
@@ -114,19 +150,7 @@ def table(result: Analysis, width: int, height: int):
                 0.063 * s < x - prev[0] < 0.138 * s and x - prev[0] - prev[2] >= -0.01 * s,
                 "检查手牌间距",
             )
-    marks = list(lay.marks.values())
-    for i, (x, y, h) in enumerate(marks):
-        need(
-            all(type(z) is int for z in (x, y, h))
-            and -0.54 * s < x - width / 2 < 0.52 * s
-            and 0.173 * s < low_edge - y < 0.36 * s
-            and 0.034 * s < h < 0.13 * s
-            and h < x < width - h
-            and all(abs(x - px) > 0.115 * s and abs(y - py) < 0.072 * s for px, py, _ in marks[:i]),
-            "检查按钮位置",
-        )
-    if "过" in lay.marks:
-        need(lay.marks["过"][0] == max(m[0] for m in marks), "检查跳过位置")
+    _check_menu(lay.marks, width / 2, low_edge, s)
     return b, lay
 
 
@@ -145,7 +169,12 @@ def advice(result, b: Board):
         else:
             ready = complete(hand + [b.last.tile]) if b.last else tenpai(hand, b.melds)
             need(ready, "复核荣和牌形")
-    elif action == "过" or action in ("吃", "碰", "杠"):
+    elif "流局" in buttons:
+        need(nine_terminals(b) and not b.warnings and not complete(hand), "复核九种九牌")
+        need("杠" not in buttons or 4 in Counter(map(base, hand)).values(), "复核暗杠选项")
+        need("立直" not in buttons or tenpai_after_discard(hand), "复核立直选项")
+        need(action != "流局" or not tenpai_after_discard(hand), "已听牌，复核流局理由")
+    if action == "过" or action in ("吃", "碰", "杠"):
         need(b.last and buttons <= {"吃", "碰", "杠", "过"} and buttons - {"过"}, "来牌待确认")
         need(
             not any(
@@ -163,13 +192,17 @@ def advice(result, b: Board):
     elif action == "打" and buttons:
         need(
             "过" in buttons
-            and buttons <= {"过", "立直", "杠"}
+            and buttons <= {"过", "立直", "杠", "流局"}
             and buttons - {"过"}
             and ("立直" not in buttons or r.get("declinedReach"))
             and ("杠" not in buttons or r.get("declinedKan")),
             "复核跳过理由",
         )
     return r
+
+
+def tenpai_after_discard(hand):
+    return any(tenpai(hand[:i] + hand[i + 1 :], ()) for i in range(len(hand)))
 
 
 def hand_target(lay: Layout, i: int):

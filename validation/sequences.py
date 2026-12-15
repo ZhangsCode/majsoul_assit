@@ -122,6 +122,42 @@ def check_hover():
     )
 
 
+def check_dora_motion(pipe):
+    """Move a highlight between recognition and a press, then change the tile."""
+    reference = frame("nine-terminals")
+    layout = pipe.process(reference, 1).observation.layout
+    plan = Planner()
+    for t in (2, 2.35):
+        step = plan.observe(pipe.process(reference, t), (1920, 1009), t)
+    assert step and step.label == "流局"
+    x, y, w, h = layout.boxes[4]
+    source = frame("right-chi")[866:1001, 271:357]
+    yy, xx = np.indices((h, w))
+    test = reference.copy()
+    for pos in range(0, 151, 6):
+        band = np.clip(1 - np.abs(xx + 0.46 * yy - pos) / 21, 0, 1)
+        test[y : y + h, x : x + w] = np.clip(source + 140 * band[:, :, None], 0, 255).astype(
+            np.uint8
+        )
+        observed = recognize_frame(test)
+        assert observed["hand"] == step.move.before.hand and min(observed["scores"]) >= 0.71, pos
+        assert matches(reference, test, layout, step), pos
+    negatives = 0
+    for code in FACES + ("0m", "0s", "0p"):
+        if code == "1p":
+            continue
+        face = tile(code)[16:125, 3:77].copy()
+        face[:19, 57:] = 222
+        for pos in (40, 75, 101):
+            band = np.clip(1 - np.abs(xx + 0.46 * yy - pos) / 21, 0, 1)
+            test[y : y + h, x : x + w] = np.clip(
+                cv2.resize(face, (w, h)) + 140 * band[:, :, None], 0, 255
+            ).astype(np.uint8)
+            assert not matches(reference, test, layout, step), (code, pos)
+            negatives += 1
+    print(f"OK   26 moving dora reflections, {negatives} rejected substitutions", flush=True)
+
+
 def win_image(tsumo, factor):
     # Reuse the real discard (4m) for the synthetic ron hand.
     raw = frame("riichi" if tsumo else "chi")
@@ -154,6 +190,95 @@ def check_wins(pipe):
     print(f"OK   {n} synthetic ron/tsumo cases", flush=True)
 
 
+def with_hand(raw, hand):
+    pic = raw.copy()
+    pic[858:, 245:1560] = board(unpack(hand))[23:][858:, 245:1560]
+    return pic
+
+
+def multi_menu(hand, labels):
+    """Use one real discard + synthetic hand. Keep real action glyphs, never invent a slot."""
+    result = with_hand(frame("chi"), hand)
+    result[565:839, 590:1410] = [101, 60, 34]
+    source = {
+        "吃": "chi",
+        "碰": "north-dora",
+        "杠": "decline-kan",
+        "流局": "nine-terminals",
+        "立直": "riichi",
+    }
+    for slot, key in enumerate(reversed(labels)):
+        x = 1275 - 270 * (slot % 3)
+        y = 762 - (slot // 3) * 122
+        if key == "荣和":
+            icon = load_image(DATA / "reference" / "hu.png")
+            icon = cv2.resize(icon, None, fx=0.94, fy=0.94, interpolation=cv2.INTER_AREA)
+            h, w = icon.shape[:2]
+            dest = result[y - h // 2 : y - h // 2 + h, x - w // 2 : x - w // 2 + w]
+            mask = icon.sum(2) > 0
+            dest[mask] = icon[mask]
+        else:
+            sx = 1275 if key == "过" else 1005
+            sample = frame("chi" if key == "过" else source[key])
+            result[y - 57 : y + 57, x - 115 : x + 120] = sample[705:819, sx - 115 : sx + 120]
+    return result
+
+
+def openings():
+    real = frame("nine-terminals")
+    return {
+        "abort": [(real, "流局", None)],
+        "orphans": [
+            (with_hand(real, "19m19p139s123455z6s"), "过", "3s"),
+            (play(with_hand(real, "19m19p139s123455z6s")), "舍牌", "3s"),
+        ],
+        "pairs": [
+            (with_hand(real, "1199m1199p19s1123z"), "过", "9s"),
+            (play(with_hand(real, "1199m1199p19s1123z")), "舍牌", "9s"),
+        ],
+    }
+
+
+def menus():
+    return {
+        "top-chi": [(multi_menu("2344456m234p457s", ("吃", "碰", "杠", "过")), "吃", None)],
+        "top-pon": [(multi_menu("23444m24556p678s", ("碰", "吃", "杠", "过")), "碰", None)],
+        "five-ron": [
+            (multi_menu("2344456m234p456s", ("吃", "碰", "杠", "荣和", "过")), "荣和", None)
+        ],
+        "triple": [(multi_menu("234456m234p4578s", ("吃", "碰", "过")), "过", None)],
+    }
+
+
+def check_partial_menus(pipe):
+    """Never act on just the bottom row during a partially visible animation."""
+    count = 0
+    for name, steps in menus().items():
+        if name == "triple":
+            continue
+        for width, cover in product((1920, 1280, 960), ("gone", "dim", "blurred", "cut")):
+            image = steps[0][0].copy()
+            skip = image[700:823, 1159:1396]
+            if cover == "dim":
+                skip[:] = np.uint8(skip * 0.17)
+            elif cover == "blurred":
+                skip[:] = cv2.GaussianBlur(skip, (21, 21), 6)
+            elif cover == "gone":
+                skip[:] = [89, 55, 32]
+            else:
+                skip[:, :84] = [89, 55, 32]
+            pipe.reset()
+            result = pipe.process(resize(image, width), 1.0)
+            assert not result.reply.get("ok") and result.observation.status == "操作待确认", (
+                name,
+                width,
+                cover,
+                result,
+            )
+            count += 1
+    print(f"OK   {count} partial menus withheld", flush=True)
+
+
 def samples():
     chi = frame("chi")
     kan = frame("decline-kan")
@@ -166,6 +291,8 @@ def samples():
         "decline-kan": [(kan, "过", None), (play(kan), "舍牌", "2s")],
         "riichi": [(reach, "立直", None), (restrict(reach, 3), "舍牌", "5m")],
         "meld-wait": [(frame("meld-wait"), None, None)],
+        **openings(),
+        **menus(),
     }
 
 
@@ -200,6 +327,30 @@ def check_sequence(pipe, profile, width, case, steps):
                 else:
                     assert player.request, (context, player.planner.note, result)
                     step = player.request[-1]
+                    if (
+                        case
+                        in ("top-chi", "top-pon", "five-ron", "triple", "abort", "orphans", "pairs")
+                        and not index
+                    ):
+                        expected = {
+                            "top-chi": (1275, 640),
+                            "top-pon": (1275, 640),
+                            "five-ron": (1005, 762),
+                            "triple": (1275, 762),
+                            "abort": (1005, 762),
+                            "orphans": (1275, 762),
+                            "pairs": (1275, 762),
+                        }[case]
+                        assert all(
+                            abs(x * 1920 / width - t) < 14 for x, t in zip(step.point, expected)
+                        ), (context, step)
+                        n_buttons = {"top-chi": 4, "top-pon": 4, "five-ron": 5, "triple": 3}.get(
+                            case, 2
+                        )
+                        assert len(result.observation.layout.verified) == n_buttons, (
+                            context,
+                            result,
+                        )
                     assert step.label == label and (not code or step.move.tile == code), (
                         context,
                         step,
@@ -231,5 +382,5 @@ def check_sequences(pipe, profile):
             clicks += check_sequence(pipe, profile, width, case, steps)
             frames += 2 * len(steps)
         print(f"OK   {profile} / {width}px / {clicks} cumulative Qt clicks", flush=True)
-    assert (frames, clicks) == (120, 54)
+    assert (frames, clicks) == (228, 108)
     return frames, clicks

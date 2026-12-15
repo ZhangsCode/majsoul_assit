@@ -12,6 +12,8 @@ from core.contracts import ACTIONS
 from core.lines import LineProcess
 from PIL import Image, ImageDraw, ImageFont
 
+from .menu import patterns, read_menu
+
 ROOT = Path(__file__).resolve().parent
 CN = str.maketrans("槓過榮栄鳴棄", "杠过荣荣鸣弃")
 
@@ -41,7 +43,7 @@ def glyphs():
             font = ImageFont.truetype(str(Path(os.environ["WINDIR"]) / "Fonts" / face), 58)
         except OSError:
             continue
-        for letter in "吃碰杠槓过過立直自摸榮荣和":
+        for letter in "吃碰杠槓过過立直自摸榮荣和流局":
             im = Image.new("L", (92, 92), 0)
             ImageDraw.Draw(im).text((46, 46), letter, 255, font, anchor="mm")
             for kind in (False, True):
@@ -99,13 +101,13 @@ def decode_labels(words):
         if not 0.35 < w / item["h"] < 1.72:
             continue
         for j, c in enumerate(s):
-            if c in "吃碰杠过立直自摸荣和":
+            if c in "吃碰杠过立直自摸荣和流局":
                 units.append((c, item["x"] + (j + 0.5) * w, item["y"] + 0.5 * item["h"], item["h"]))
     out = {}
     for c, x, y, h in units:
         if c in "吃碰杠过":
             out.setdefault(c, (x, y, h))
-        if c not in "立自荣":
+        if c not in "立自荣流":
             continue
         for char, xx, yy, hh in units:
             if (
@@ -115,16 +117,6 @@ def decode_labels(words):
             ):
                 out.setdefault(c + char, ((x + xx) / 2, (y + yy) / 2, max(h, hh)))
     return out
-
-
-@lru_cache(maxsize=1)
-def patterns():
-    with np.load(ROOT / "action_features.npz", allow_pickle=False) as z:
-        names = {"chi": "吃", "pon": "碰", "skip": "过", "kan": "杠", "reach": "立直"}
-        all_patterns = {names[k]: z[k] for k in z.files if k in names}
-    with np.load(ROOT / "win_features.npz", allow_pickle=False) as z:
-        all_patterns.update({"荣和": z["hu"], "自摸": z["zimo"]})
-    return all_patterns
 
 
 def button_matches(gray):
@@ -174,7 +166,7 @@ class Buttons:
         # Keep the OCR rectangle clear of the hand, side toolbar and opposing rivers.
         x0 = max(0, round(w * 0.5 - s * 0.57))
         x1 = min(w, round(w * 0.5 + s * 0.83))
-        y0 = max(0, int(edge - 0.235 * s))
+        y0 = max(0, int(edge - 0.30 * s))
         y1 = min(h, edge - int(0.004 * s))
         if x1 <= x0 or y1 <= y0:
             self.uncertain = True
@@ -183,6 +175,19 @@ class Buttons:
         part = cv2.resize(im[y0:y1, x0:x1], None, fx=f, fy=f, interpolation=cv2.INTER_LINEAR)
         # OCR sees only this small crop, never the whole screen.
         gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
+        menu = read_menu(part, gray)
+        if menu is not None:
+            labels, self.verified, self.uncertain = menu
+            self.mode = "按钮网格"
+            return {
+                k: (round(x0 + x / f), round(y0 + y / f), round(t / f))
+                for k, (x, y, t) in labels.items()
+            }
+        # A compact fallback also handles isolated win buttons. Keep the
+        # upper strip, where an opponent's river can encroach, out of OCR.
+        skip = max(0, gray.shape[0] - 226)
+        gray, part = gray[skip:], part[skip:]
+        y0 += skip / f
         _, light = cv2.threshold(gray, 155, 255, cv2.THRESH_BINARY_INV)
         canvas = np.vstack((gray, np.full((20, gray.shape[1]), 255, np.uint8), light))
         hits = match_letters(part)

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from core.contracts import Board, Issue
 from recognition.choices import bright_face
-from recognition.grid import hand_grid, red_glint
+from recognition.grid import hand_grid, red_glint, reflected_face
 from recognition.reader import _modal
 from recognition.table import _dora
 from recognition.tiles import _match, _orient, _check_bamboo
@@ -53,6 +53,9 @@ class TestGrid(unittest.TestCase):
                     lit = np.clip(pic * gain + stripe[:, :, None] * 142, 0, 255).astype(np.uint8)
                     with self.subTest(face=name, gain=gain, x=offset):
                         result = red_glint(lit)
+                        recovered = reflected_face(lit)
+                        if recovered is not None:
+                            self.assertEqual(recovered[0], name)
                         if name.startswith("0"):
                             self.assertIsNotNone(result)
                             self.assertEqual(result[0], name)

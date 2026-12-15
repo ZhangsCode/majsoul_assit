@@ -76,7 +76,14 @@ def check_grid():
     from recognition.tracking import glow_evidence
 
     total = 0
-    for name in ("right-added-kan", "right-chi", "dim-4p", "bright-8s", "right-east"):
+    for name in (
+        "right-added-kan",
+        "right-chi",
+        "dim-4p",
+        "bright-8s",
+        "right-east",
+        "nine-terminals",
+    ):
         case = CASES[name]["board"]
         for width in (2560, 1920, 1600, 1440, 1366, 1280, 1100, 960, 854, 800):
             image = resize(frame(name), width)
@@ -88,6 +95,12 @@ def check_grid():
                 assert glow_evidence(image, data) == (case["last"], False), (name, width)
             if name == "right-east":
                 assert data["rivers"] == case["rivers"], (name, width, data["rivers"])
+            if name == "nine-terminals":
+                assert data["rivers"] == case["rivers"] and min(data["scores"]) >= 0.75, (
+                    name,
+                    width,
+                    data,
+                )
             total += 1
     print(
         f"OK   {total} hand, meld and indicator scale checks including faint and bright rims",
@@ -232,6 +245,8 @@ def replay(pipe, profile, full):
                         "doraNames",
                         "doraCount",
                         "declinedKan",
+                        "declinedDraw",
+                        "route",
                         "source",
                     ):
                         assert item.get(key) == repainted.get(key), (where, key, item, repainted)
