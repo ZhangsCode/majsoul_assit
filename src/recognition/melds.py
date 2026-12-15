@@ -5,7 +5,32 @@ import numpy as np
 from core.contracts import Issue
 
 from .grid import side_cells, side_lane
-from .tiles import _check_man, _match, _normal, _orient
+from .tiles import _check_man, _man_evidence, _match, _normal, _orient
+
+
+def _far_numeral(im, cut, shear, name, score):
+    """Re-read black strokes separately from the red suit on short, inverted tiles."""
+    x, y, w, h = cut
+    if name not in ("2m", "3m", "5m") or score >= 0.82 or y == 0 or h < 11:
+        return name, score
+    # The red 萬 dominates full-face matching. Require consistent black digits
+    # across shifted bevels before considering the legality of any group.
+    votes = []
+    for top, bottom in ((-1, 0), (0, -1), (0, 0), (1, 0), (0, 1)):
+        face = _orient(im, (x, y + top, w, h + bottom - top), -2, shear, pad=0.06)
+        e = _man_evidence(face)
+        if e and e[1] >= 0.80 and e[2] >= 0.05:
+            votes.append(e)
+    if len(votes) < 2 or len({v[0] for v in votes}) != 1:
+        return name, score
+    rank = votes[0][0]
+    if (name, rank) not in (("3m", "2m"), ("2m", "3m"), ("5m", "3m")):
+        return name, score
+    if max(q for _, q, _ in votes) < 0.82 or max(g for _, _, g in votes) < (
+        0.06 if rank == "3m" else 0.13
+    ):
+        return name, score
+    return rank, round(min(q for _, q, _ in votes), 3)
 
 
 def _partition(tiles):
@@ -107,38 +132,40 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
         if (
             -0.61 < u < 0.18
             and 0.016 < v < 0.09
-            and (0.086 <= w / scale < 0.111 or 0.13 < w / scale < 0.162)
+            and 0.086 <= w / scale < 0.334
             and 0.032 < h / scale < 0.053
         ):
-            # Downscaling can join opposite tiles across a pixel of bevel.
-            # Require distinct paper interiors on pitch, including one
-            # sideways tile when a whole three-tile call was joined.
-            mask = cv2.inRange(im[y : y + h, x : x + w], (172,) * 3, (255,) * 3)
-            parts = sorted(
-                (int(dx), int(dy), int(a), int(b))
-                for dx, dy, a, b, area in cv2.connectedComponentsWithStats(mask, connectivity=4)[
-                    2
-                ][1:]
-                if 0.038 < a / scale < 0.064 and 0.029 < b / scale < 0.052 and area > 0.35 * a * b
-            )
-            pair = (
-                len(parts) == 2
-                and w / scale < 0.111
-                and all(a < 0.058 * scale and b > 0.033 * scale for dx, dy, a, b in parts)
-                and 0.038 < (parts[1][0] - parts[0][0]) / scale < 0.052
-                and abs(parts[1][1] - parts[0][1]) <= 1
-            )
-            triple = (
-                len(parts) == 3
-                and w / scale > 0.13
-                and sum(a > 1.32 * b for dx, dy, a, b in parts) == 1
-                and all(
-                    abs(p[1] - q[1]) <= 0.006 * scale and abs(p[0] + p[2] - q[0]) <= 0.007 * scale
-                    for p, q in zip(parts, parts[1:])
+            # At low resolution a single bevel can link several consecutive
+            # tiles, even across calls. Recover *measured* interiors only.
+            for th in (172, 185, 196):
+                mask = cv2.inRange(im[y : y + h, x : x + w], (th,) * 3, (255,) * 3)
+                parts = sorted(
+                    (int(dx), int(dy), int(a), int(b))
+                    for dx, dy, a, b, area in cv2.connectedComponentsWithStats(
+                        mask, connectivity=4
+                    )[2][1:]
+                    if 0.036 < a / scale < 0.066
+                    and 0.019 < b / scale < 0.053
+                    and area > 0.32 * a * b
                 )
-            )
-            if pair or triple:
-                fragments.extend((x + dx, y + dy, a, b) for dx, dy, a, b in parts)
+                if (
+                    2 <= len(parts) <= 7
+                    and parts[0][0] < 0.008 * scale
+                    and parts[-1][0] + parts[-1][2] > w - 0.008 * scale
+                    and all(
+                        abs(p[1] - q[1]) <= 0.006 * scale
+                        and abs(p[0] + p[2] - q[0]) < 0.008 * scale
+                        for p, q in zip(parts, parts[1:])
+                    )
+                ):
+                    for dx, dy, a, b in parts:
+                        # Use the horizontal pitch to distinguish an upright
+                        # card losing its bevel from a genuinely turned tile.
+                        height = min(
+                            h - dy, round((0.032 if a / scale > 0.054 else 0.042) * scale)
+                        )
+                        fragments.append((x + dx, y, a, min(h, height + dy)))
+                    break
             continue
         if not (
             x > own_right
@@ -249,6 +276,8 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
                     ],
                     key=lambda t: t[1],
                 )
+        if seat == 2 and not sideways:
+            name, score = _far_numeral(im, cut, shear, name, score)
         if seat and name.endswith("m") and name != "0m" and score < 0.82:
             variants = [face]
             if score < 0.65 and y > 0:

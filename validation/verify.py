@@ -53,6 +53,8 @@ def main():
                     check_dora_motion,
                     check_partial_menus,
                     check_pon_overlays,
+                    check_dual_dora,
+                    check_short_recording,
                     check_sequences,
                     check_wins,
                 )
@@ -62,6 +64,10 @@ def main():
                 clicks += k
                 if profile == "rules":
                     check_pon_overlays(pipe)
+                    check_dual_dora(pipe, "3m")
+                    n, k = check_short_recording(pipe, "3m")
+                    frames += n
+                    clicks += k
                     check_wins(pipe)
                     check_dora_motion(pipe)
                     check_partial_menus(pipe)
@@ -80,9 +86,7 @@ def main():
             frames += n
             clicks += k
         else:
-            print(
-                "SKIP JianYangAI live model replays (optional models not installed).", flush=True
-            )
+            print("SKIP JianYangAI live model replays (optional models not installed).", flush=True)
         print(f"OK   {frames} frames, {clicks} simulated clicks in Qt", flush=True)
     app.quit()
     print(f"PASS  {runs} screenshot pipeline runs, no desktop input.", flush=True)

@@ -81,7 +81,21 @@ def move(pic, x, y, w, h, rise=45, pink=False):
 def check_hover():
     """Check every face, plus red/ordinary and similar-looking substitutions."""
     codes = FACES + ("0m", "0p", "0s")
-    substitutions = {"5m", "5p", "5s", "0m", "0p", "0s", "2m", "8m", "1s", "3s", "8s", "5z", "1z"}
+    substitutions = {
+        "5m",
+        "5p",
+        "5s",
+        "0m",
+        "0p",
+        "0s",
+        "2m",
+        "8m",
+        "1s",
+        "3s",
+        "8s",
+        "5z",
+        "1z",
+    }
 
     def hand(code):
         return "234m" + code + "99m234p4s222z2s"
@@ -353,6 +367,183 @@ def check_pon_overlays(pipe):
     print("OK   post-pon click effects, wait preview, changed faces and real menus", flush=True)
 
 
+def glide(clean, pos, *, staggered=False, whole=False):
+    new = clean.copy()
+    regions = [(1069, 866, 86, 135, 0), (1186, 866, 85, 135, 6)]
+    if staggered or whole:
+        regions.append((1062, 226, 48, 39, 13))
+    for x, y, w, h, shift in regions:
+        yy, xx = np.indices((h, w))
+        phase = (pos + 20 + 8 * shift) % 208 - 20 if staggered else pos
+        axis = xx * 86 / w + 0.46 * yy * 135 / h if staggered or whole else xx + 0.46 * yy
+        band = np.clip(1 - abs(axis - phase) / 20, 0, 1)
+        new[y : y + h, x : x + w] = np.clip(
+            clean[y : y + h, x : x + w] + band[:, :, None] * 146, 0, 255
+        )
+    return new
+
+
+class _OffHandPointer(TestPointer):
+    def clear_of_hand(self, rect):
+        return self.target is None
+
+
+def _clip_discard(pipe, clean, expected, width):
+    """Two presses on a lifting dora, then two more frames with no third press."""
+    rect = (9182, -1920, 45, width, round(1009 * width / 1920))
+    clock = 1.0
+    live = None
+    pad = LocalPad()
+    auto = Autoplay(
+        _OffHandPointer(pad), locate=lambda: rect, grab=lambda _: live, clock=lambda: clock
+    )
+    idx = 9 if expected == "7z" else 10
+    box = (1069, 866, 86, 135) if idx == 9 else (1186, 866, 85, 135)
+    previous = None
+    hint = None
+    pipe.reset()
+    auto.arm()
+    try:
+        for n, phase in enumerate((None, 44, 108, 164, 172, 180, 12)):
+            raw = frame("double-dora") if phase is None else glide(clean, phase, staggered=True)
+            lifted = n >= 2
+            live = resize(move(raw, *box) if lifted else raw, width)
+            # The recorder sees an intermediate frame between two decisions.
+            older = resize(move(clean, *box) if lifted else clean, width)
+            if hint:
+                live = render(live, hint)
+                older = render(older, hint)
+            stamp = clock
+            history = (older, previous) if previous is not None else (older,)
+            result = pipe.process_clip(live, stamp, history)
+            previous = live
+            clock += 0.125
+            hint = view_data(auto.process(rect, result, stamp, live))
+            key = (expected, width, n)
+            assert (
+                result.reply.get("tile") == expected and not result.observation.board.warnings
+            ), key
+            assert bool(auto.request) == (n in (1, 4)), (key, auto.planner.note)
+            if auto.request:
+                step = auto.request[-1]
+                assert step.index == idx and step.confirm == (n == 4), key
+                fresh = glide(clean, 68 if n == 1 else 140, staggered=True)
+                live = render(resize(move(fresh, *box), width), hint)
+                clock += 0.085
+                auto.timer.stop()
+                auto._commit()
+                auto.return_timer.stop()
+                auto._return()
+                assert pad.events[-2:] == [("down", *step.point), ("up", *step.point)], (
+                    key,
+                    auto.planner.note,
+                )
+            clock = stamp + 0.35
+        assert len(pad.events) == 4 and abs(pad.events[0][1] - pad.events[2][1]) <= 1
+        assert abs(pad.events[0][2] - pad.events[2][2] - 45 * width / 1920) < 3
+        return 7, 2
+    finally:
+        auto.stop()
+        pad.close()
+
+
+def check_short_recording(pipe, expected):
+    from recognition.clip import clear_glints
+    from recognition.table import _boxes, _hand_boxes
+
+    clean = frame("double-dora")
+    clean[866:1001, 1069:1155] = frame("pon-green")[866:1001, 1069:1155]
+    clean[866:1001, 1186:1271] = cv2.resize(frame("riichi")[866:1001, 360:446], (85, 135))
+    clean[226:265, 1062:1110] = load_image(DATA / "details" / "river-3m.png")
+    frames = clicks = 0
+    pipe.reset()
+    for width in (1920, 1280, 960):
+        base = resize(clean, width)
+        lit = resize(glide(clean, 76, whole=True), width)
+        original = lit.copy()
+        boxes = _boxes(lit)
+        hand, scale, top = _hand_boxes(lit, boxes)
+        earlier = resize(glide(clean, 52, whole=True), width)
+        checked = clear_glints(lit, (earlier, base), boxes, hand, scale, top)
+        assert checked is not lit and np.array_equal(lit, original)
+        # Compare the centers, away from antialiased tile edges.
+        for x, y, w, h in hand[-2:] + [recognize_frame(lit)["river_boxes"][2][0]]:
+            sl = np.s_[y + 2 : y + h - 2, x + 2 : x + w - 2]
+            assert np.array_equal(checked[sl], base[sl]), (width, x)
+        sample = pipe.process_clip(lit, 1.0, (earlier, base))
+        assert sample.reply.get("tile") == expected and not sample.observation.board.warnings
+        n, k = _clip_discard(pipe, clean, expected, width)
+        frames += n
+        clicks += k
+        pipe.reset()
+    print(f"OK   {expected} / synchronous flash, {frames} frames, {clicks} Qt clicks", flush=True)
+    return frames, clicks
+
+
+def check_dual_dora(pipe, expected):
+    """Two moving highlights must keep one strategy choice and one physical target."""
+    original = frame("double-dora")
+    clean = original.copy()
+    clean[866:1001, 1069:1155] = frame("pon-green")[866:1001, 1069:1155]
+    clean[866:1001, 1186:1271] = cv2.resize(frame("riichi")[866:1001, 360:446], (85, 135))
+    pipe.reset()
+    planner = Planner()
+    baseline = pipe.process(clean, 1.0)
+    planner.observe(baseline, (1920, 1009), 1.0)
+    target = planner.observe(baseline, (1920, 1009), 1.3)
+    assert target and target.move.tile == expected, planner.note
+    layout = baseline.observation.layout
+    for i, phase in enumerate(range(-20, 181, 8)):
+        current = glide(clean, phase)
+        result = pipe.process(current, 2 + i * 0.25)
+        assert (
+            result.reply.get("tile") == expected
+            and result.reply.get("strategy") == baseline.reply["strategy"]
+        ), (phase, result.reply)
+        assert (
+            result.observation.board.hand == baseline.observation.board.hand
+            and not result.observation.board.warnings
+        )
+        assert matches(clean, move(current, *target.box), layout, target, hover=True), phase
+    # Vary the two hand highlights and the opponent's first discard
+    # independently. The real frame already has a glint at all three sites.
+    unlit = clean.copy()
+    unlit[226:265, 1062:1110] = load_image(DATA / "details" / "river-3m.png")
+    previous = original
+    for i, phase in enumerate(range(-20, 181, 8)):
+        current = glide(unlit, phase, staggered=True)
+        result = pipe.process(current, 10 + i * 0.25)
+        assert result.observation.board == baseline.observation.board, (
+            phase,
+            result.observation,
+        )
+        assert result.reply.get("strategy") == baseline.reply["strategy"], (phase, result.reply)
+        assert result.reply.get("tile") == expected, (phase, result.reply)
+        hovered = move(current, *target.box)
+        for before in (previous, original):
+            assert matches(before, hovered, layout, target, hover=True), phase
+        previous = current
+    x, y, w, h = target.box
+    rejected = 0
+    for code in FACES + ("0m", "0s", "0p"):
+        if code == expected:
+            continue
+        face = tile(code)[16:125, 3:77].copy()
+        face[:19, 57:] = 222
+        other = clean.copy()
+        other[y : y + h, x : x + w] = cv2.resize(face, (w, h))
+        for phase in (25, 54, 78, 110):
+            changed = move(glide(other, phase), *target.box)
+            for before in (clean, original):
+                assert not matches(before, changed, layout, target, hover=True), (code, phase)
+                rejected += 1
+    assert rejected == 288
+    print(
+        f"OK   {expected} / 26 aligned and 26 staggered reflections, {rejected} rejected replacements",
+        flush=True,
+    )
+
+
 def samples():
     chi = frame("chi")
     kan = frame("decline-kan")
@@ -366,6 +557,8 @@ def samples():
         "riichi": [(reach, "立直", None), (restrict(reach, 3), "舍牌", "5m")],
         "meld-wait": [(frame("meld-wait"), None, None)],
         "pon-green": pon_turns(),
+        "double-dora": [(frame("double-dora"), "舍牌", "3m")],
+        "late-melds": [(frame("late-melds"), None, None)],
         **openings(),
         **menus(),
     }
@@ -377,9 +570,7 @@ def check_sequence(pipe, profile, width, case, steps):
     now = 2.0
     pad = LocalPad()
     rect = (9182, -1920, 45, width, round(1009 * width / 1920))
-    player = Autoplay(
-        TestPointer(pad), locate=lambda: rect, grab=lambda _: live, clock=lambda: now
-    )
+    player = Autoplay(TestPointer(pad), locate=lambda: rect, grab=lambda _: live, clock=lambda: now)
     clicks = 0
     try:
         player.arm()
@@ -429,9 +620,12 @@ def check_sequence(pipe, profile, width, case, steps):
                         assert all(
                             abs(x * 1920 / width - t) < 14 for x, t in zip(step.point, expected)
                         ), (context, step)
-                        n_buttons = {"top-chi": 4, "top-pon": 4, "five-ron": 5, "triple": 3}.get(
-                            case, 2
-                        )
+                        n_buttons = {
+                            "top-chi": 4,
+                            "top-pon": 4,
+                            "five-ron": 5,
+                            "triple": 3,
+                        }.get(case, 2)
                         assert len(result.observation.layout.verified) == n_buttons, (
                             context,
                             result,
@@ -470,5 +664,5 @@ def check_sequences(pipe, profile):
             clicks += check_sequence(pipe, profile, width, case, steps)
             frames += 2 * len(steps)
         print(f"OK   {profile} / {width}px / {clicks} cumulative Qt clicks", flush=True)
-    assert (frames, clicks) == (312, 132)
+    assert (frames, clicks) == (336, 138)
     return frames, clicks

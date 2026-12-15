@@ -26,8 +26,16 @@ class Pipeline:
         previous.close()
 
     def process(self, frame, stamp: float) -> Analysis:
+        return self.process_clip(frame, stamp, ())
+
+    def process_clip(self, frame, stamp: float, history) -> Analysis:
+        """A clip supplies optical evidence only. One call produces one observation."""
         try:
-            obs = self.reader.read(frame, stamp)
+            read_clip = getattr(self.reader, "read_clip", None)
+            if history and read_clip:
+                obs = read_clip(frame, stamp, history)
+            else:
+                obs = self.reader.read(frame, stamp)
             if obs.modal or obs.status or obs.board is None:
                 return unavailable(obs, obs.status or "等待清晰牌桌")
             validate_observation(obs, frame.shape[1], frame.shape[0])

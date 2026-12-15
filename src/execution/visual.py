@@ -5,6 +5,8 @@ from statistics import median
 import cv2
 import numpy as np
 
+from core.contracts import bonus_faces, unpack
+
 from .guards import tenpai
 
 
@@ -139,6 +141,89 @@ def _piece(before, current, box, slide=0, bright=False, limit=0.84, colors=None)
     return True
 
 
+def _glare_mask(patch):
+    # A sweep loses detail only in a narrow diagonal band. Never treat a
+    # uniform white obstruction or a brightened whole tile as a reflection.
+    bright = patch.min(2) > 236
+    if bright.mean() < 0.006:
+        return np.zeros_like(bright)
+    y, x = np.indices(bright.shape)
+    axis = x + 0.46 * y
+    low, high = np.percentile(axis[bright], (0.5, 99.5))
+    if high - low > 0.63 * patch.shape[1] or bright.mean() > 0.51:
+        return None
+    return (axis >= low - 2) & (axis <= high + 2)
+
+
+def _shared_strokes(a, b, minimum=0.82):
+    """Two glints can cover different strokes. Compare local ink contrast across both."""
+    edges = []
+    for tile in (a, b):
+        shade = tile.min(2).astype(np.float32)
+        if (shade < 115).mean() < 0.055 or (shade > 159).mean() < 0.30:
+            return False
+        blurred = cv2.GaussianBlur(shade, (0, 0), max(0.9, 0.035 * shade.shape[1]))
+        ink = np.maximum(blurred - shade, 0)
+        edges.append(ink / max(float(np.linalg.norm(ink)), 1e-6))
+    return float(np.sum(edges[0] * edges[1])) >= minimum
+
+
+def _moving_light(before, current, box, slide):
+    """Confirm stationary artwork under moving light, optionally lifted in its own column."""
+    x, y, w, h = box
+    u, v = max(1, w // 10), max(1, h // 10)
+    a = before[y + v : y + h - v, x + u : x + w - u]
+    first = _glare_mask(a)
+    if first is None:
+        return False
+    offsets = [0]
+    if slide:
+        top = max(0, y + v - slide)
+        patch = current[top : y + h - v + slide, x + u : x + w - u]
+        offset = (
+            cv2.minMaxLoc(cv2.matchTemplate(patch, a, cv2.TM_CCOEFF_NORMED))[3][1] + top - y - v
+        )
+        offsets.extend([offset, round(-0.82 * slide)])
+    for dy in set(offsets):
+        b = current[y + v + dy : y + h - v + dy, x + u : x + w - u]
+        if b.shape != a.shape:
+            continue
+        second = _glare_mask(b)
+        if second is None or not (first.any() or second.any()):
+            continue
+        shared = ~(first | second)
+        coverage = shared.mean()
+        if coverage < 0.12:
+            continue
+        shade = b.min(2)[shared]
+        if (shade > 159).mean() < 0.30:
+            continue
+        # If only a blank corner is shared, both images must independently
+        # retain enough ink to verify the same fine detail under the glints.
+        if coverage < 0.34 or (shade < 115).mean() < 0.055:
+            if not (first.any() and second.any() and _shared_strokes(a, b)):
+                continue
+        # Scaling a raised tile can move the strokes by half a pixel.
+        # Accept a vertical sample from an adjacent row only at the expected
+        # lift, after separately matching the printed edges. Never move across columns.
+        if slide and w < 80 and abs(dy + 0.82 * slide) < 1.5 and _shared_strokes(a, b, 0.78):
+            vertical = np.ones((3, 1), np.uint8)
+            darker = cv2.subtract(cv2.erode(a, vertical), b).max(2)
+            lighter = cv2.subtract(cv2.erode(b, vertical), a).max(2)
+        else:
+            darker = cv2.subtract(a, b).max(2)
+            lighter = cv2.subtract(b, a).max(2)
+        delta = np.maximum(darker, lighter)
+        if delta[shared].mean() > 4 or (delta[shared] > 24).mean() > 0.018:
+            continue
+        # A glint only adds light. Reject new ink in its path even when
+        # most of the diagonal itself was excluded from the comparison.
+        if np.mean((darker > 34) & ~first) > 0.007 or np.mean((lighter > 34) & ~second) > 0.007:
+            continue
+        return True
+    return False
+
+
 def _wait_preview(old, new, step, low, scale):
     """Recognize a compact wait preview only after a real lift into tenpai."""
     if (
@@ -224,9 +309,16 @@ def matches(reference, current, layout, step, *, hover=False):
     new = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
     low = median(y + bh for x, y, bw, bh in layout.boxes)
     # The scoreboard catches modal layers and page changes outside a tile.
-    center = (round(0.5 * w - 0.105 * s), round(low - 0.69 * s), round(0.21 * s), round(0.117 * s))
+    center = (
+        round(0.5 * w - 0.105 * s),
+        round(low - 0.69 * s),
+        round(0.21 * s),
+        round(0.117 * s),
+    )
     if not _piece(old, new, center, limit=0.78):
         return False
+    tiles = unpack(step.move.before.hand) if step.kind == "hand" else []
+    bonus = bonus_faces(unpack(step.move.before.dora)) if tiles else set()
     for i, b in enumerate(layout.boxes):
         chosen = i == step.index and step.kind == "hand"
         if not _piece(
@@ -238,6 +330,15 @@ def matches(reference, current, layout, step, *, hover=False):
             0.86 if chosen else 0.80,
             (reference, current),
         ) and (chosen or not _same_red_glint(reference, current, b)):
+            if (
+                i < len(tiles)
+                and tiles[i] in bonus
+                and tiles[i][0] not in "05"
+                and _moving_light(
+                    reference, current, b, round(0.055 * s) if hover and chosen else 0
+                )
+            ):
+                continue
             return False
     if step.kind == "hand":
         # A menu can appear between recognition and dispatch. Exclude the
@@ -280,9 +381,7 @@ def matches(reference, current, layout, step, *, hover=False):
                     return False
     elif step.kind == "choice":
         if not all(
-            _piece(
-                old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current)
-            )
+            _piece(old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current))
             for group in layout.choices
             for b in group.boxes
         ):

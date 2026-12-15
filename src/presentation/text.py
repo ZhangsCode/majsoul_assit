@@ -46,6 +46,10 @@ def view_data(result: Analysis) -> dict:
         meldCount=len(board.melds),
         issue=uncertain(board, item),
     )
+    # The generic reason for using rules and the location name describe
+    # one failure. Keep its specific location even with details hidden.
+    if item.get("strategyNote") == "可见牌待核" and item["issue"]:
+        item["strategyNote"] = item["issue"]
     if item.get("tile") and item.get("action") not in ("吃", "碰", "杠"):
         item["name"] = tile_name(item["tile"])
     if item.get("followTile"):
@@ -208,6 +212,6 @@ def subtext(item):
         ]
     if item.get("risk"):
         bits += ["对立直家 " + item["risk"]]
-    if item.get("issue"):
+    if item.get("issue") and item["issue"] != item.get("strategyNote"):
         bits += [item["issue"]]
     return "  ·  ".join(bits)

@@ -117,6 +117,28 @@
     },
     "advice": {"action": "打", "tile": "7m", "indices": [0], "shanten": 0, "kinds": 2, "total": 8, "doraNames": ["白"], "doraCount": 0}
   },
+  "late-melds": {
+    "board": {
+      "handNumber": 3, "remaining": 6, "points": [27600, 21400, 25000, 26000], "riichiSticks": 0, "honba": 0,
+      "hand": "77889m5699p3377s", "melds": [], "round": "E", "seat": "W", "dora": "1s",
+      "calls": ["", "444p777z222p", "123234m", ""], "warnings": [],
+      "callGroups": [[], ["444p", "777z", "222p"], ["123m", "234m"], []],
+      "rivers": ["62z1p66m3p18s7p2s342z23m", "4z6m6521s2136z19p1m97s", "3p9s7p85s35z5m3s4z31p5z4324s", "9s23z8m882p2s5z3p6z9p5z590s"],
+      "actions": [], "last": null
+    },
+    "advice": {"action": "等待", "indices": [], "shanten": 1, "kinds": 3, "total": 9, "doraNames": ["二索"], "doraCount": 0}
+  },
+  "double-dora": {
+    "board": {
+      "handNumber": 4, "remaining": 32, "points": [26600, 24400, 24000, 25000], "riichiSticks": 0, "honba": 1,
+      "hand": "24p1234599s7z3m", "melds": ["1111m"], "concealedKan": [true], "round": "E", "seat": "S", "dora": "6z2m",
+      "calls": ["1111m", "", "222z123p", "678m"], "warnings": [],
+      "callGroups": [["1111m"], [], ["222z", "123p"], ["678m"]],
+      "rivers": ["46z9m5z52m1z8s1p", "2m21s75z59m9p", "3m678s5m7s8m2s9p", "1p4m17z8p2m4p3z9s3p"],
+      "actions": [], "last": null
+    },
+    "advice": {"action": "打", "tile": "3m", "indices": [10], "shanten": 1, "kinds": 3, "total": 8, "doraNames": ["中", "三万"], "doraCount": 2}
+  },
   "right-east": {
     "board": {
       "handNumber": 1, "remaining": 48, "points": [25000, 25000, 25000, 25000], "riichiSticks": 0, "honba": 1,

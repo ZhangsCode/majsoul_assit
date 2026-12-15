@@ -131,6 +131,8 @@ def run():
             trace_actions(player)
         session = Session(build_pipeline(config), panel, player=player)
         bind_engines(panel, session, configs, desired.key)
+        panel.clip.toggled.connect(session.set_recording)
+        session.set_recording(panel.clip.isChecked())
         panel.autoChanged.connect(session.set_automatic)
         player.changed.connect(panel.automatic)
         player.clicked.connect(panel.receipt)

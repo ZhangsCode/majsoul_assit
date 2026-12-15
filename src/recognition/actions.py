@@ -156,6 +156,31 @@ def known_buttons(gray):
     return {k: box for k, (score, box) in button_matches(gray).items() if score >= 0.655}
 
 
+def _discard_badge(part, box):
+    """An isolated gold discard label over our mint arrow is not a ron plaque."""
+    x, y, _ = map(round, box)
+    if x < 75 or y < 30 or x + 75 > part.shape[1] or y + 53 > part.shape[0]:
+        return False
+    b, g, r = cv2.split(part[y - 30 : y + 53, x - 75 : x + 75].astype(np.int16))
+    gold = (abs(r - 255) < 10) & (abs(g - 207) < 10) & (abs(b - 93) < 10)
+    mint = (abs(r - 108) < 12) & (abs(g - 255) < 12) & (abs(b - 211) < 12)
+    if gold.sum() < 520 or mint.sum() < 20:
+        return False
+    gy, gx = np.where(gold)
+    my, mx = np.where(mint)
+    return bool(
+        37 < np.ptp(gx) < 82
+        and 20 < np.ptp(gy) < 46
+        and abs(np.median(gx) - 75) < 13
+        and abs(np.median(gy) - 30) < 12
+        and abs(np.median(mx) - np.median(gx)) < 5
+        and 0 < my.min() - gy.max() < 15
+        and np.ptp(mx) < 29
+        and np.ptp(my) < 23
+        and np.mean((r > g + 35) & (r > b + 38) & (g < 144)) < 0.016
+    )
+
+
 def _click_blossom(part, box):
     """Reject a weak ron-glyph lookalike only when the pink cursor effect is isolated."""
     x, y, h = (round(v) for v in box)
@@ -252,7 +277,10 @@ class Buttons:
             if score >= 0.755 or (score >= 0.615 and corroborated):
                 verified.add(k)
             elif score >= 0.56 and not (
-                k == "荣和" and score < 0.655 and not optical and _click_blossom(part, box)
+                k == "荣和"
+                and score < 0.655
+                and not optical
+                and (_click_blossom(part, box) or _discard_badge(part, box))
             ):
                 self.uncertain = True
         self.verified = frozenset(verified)

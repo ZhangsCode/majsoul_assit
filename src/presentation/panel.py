@@ -199,7 +199,9 @@ class Panel(QWidget):
         self.info = QCheckBox("显示推荐理由和进张")
         self.safe = QCheckBox("对手立直时标出现物")
         self.idle = QCheckBox("等待摸牌时显示状态栏")
-        for control in (self.info, self.safe, self.idle):
+        self.clip = QCheckBox("短录像去反光")
+        self.clip.setToolTip("在内存中保留最近 1 秒的雀魂画面，挑选清晰牌面。切出或暂停时清空。")
+        for control in (self.info, self.safe, self.idle, self.clip):
             control.setChecked(True)
             options.addWidget(control)
         layout.addLayout(options)
@@ -291,7 +293,7 @@ class Panel(QWidget):
         if not self.loading_key:
             self.origin.setText("当前引擎  ·  " + self.labels[self.current_key])
 
-    def _scoreboard(self, result):
+    def _scoreboard(self, result, item):
         b = result.observation.board
         if b is None:
             self._stale()
@@ -304,11 +306,12 @@ class Panel(QWidget):
             self.history.setText(("逐巡" if b.history.ordered else "分家") + f"记录 {total} 张")
             self.history.setToolTip(journal_text(b))
         else:
-            self.history.setText("牌河待核")
+            self.history.setText("记录暂停")
             self.history.setToolTip("")
         r = result.reply
         name = r.get("strategy") or self.labels[self.current_key]
-        suffix = ("  ·  " + r["strategyNote"]) if r.get("strategyNote") else ""
+        note = item.get("strategyNote")
+        suffix = ("  ·  " + note) if note else ""
         self.origin.setText(("本帧决策  ·  " if r.get("ok") else "当前引擎  ·  ") + name + suffix)
         predicted = r.get("predictions", {})
         rows = [
@@ -380,8 +383,8 @@ class Panel(QWidget):
         self.note.setText(note)
 
     def present(self, rect: Window, result: Analysis):
-        self._scoreboard(result)
         item = view_data(result)
+        self._scoreboard(result, item)
         visible = self.active or time.monotonic() - self.stopped_at < 3
         if visible:
             item["autoNote"] = self.indicator

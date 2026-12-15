@@ -51,6 +51,9 @@ class TableReader:
         self.buttons.close()
 
     def read(self, frame: np.ndarray, stamp: float) -> Observation:
+        return self.read_clip(frame, stamp, ())
+
+    def read_clip(self, frame: np.ndarray, stamp: float, history) -> Observation:
         if (
             isinstance(frame, np.ndarray)
             and frame.ndim == 3
@@ -60,7 +63,7 @@ class TableReader:
             self.interrupt()
             return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
         try:
-            data = recognize_frame(frame)
+            data = recognize_frame(frame, history=history) if history else recognize_frame(frame)
         except ValueError:
             self.interrupt()
             return Observation(status="等待清晰牌桌")

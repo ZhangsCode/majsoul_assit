@@ -26,6 +26,16 @@ def unpack(s: str) -> list[str]:
     return [d + suit for digits, suit in re.findall(r"(\d+)([mpsz])", s) for d in digits]
 
 
+def bonus_faces(indicators):
+    """Translate each visible indicator, keeping the wind and dragon cycles apart."""
+    labels = set()
+    for code in indicators:
+        rank, suit = code
+        ring = "123456789" if suit != "z" else "1234" if rank in "1234" else "567"
+        labels.add(ring[(ring.index(rank.replace("0", "5")) + 1) % len(ring)] + suit)
+    return labels
+
+
 @dataclass(frozen=True, slots=True)
 class Discard:
     seat: int

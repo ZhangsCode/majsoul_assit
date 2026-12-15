@@ -3,12 +3,23 @@
 from collections import Counter
 
 import numpy as np
-from core.contracts import Issue
+from core.contracts import Issue, bonus_faces
 
 from .choices import bright_face, read_choices
+from .clip import clear_glints
 from .grid import fit_hand_cells, hand_grid, red_glint, reflected_face, river_grid, river_tints
 from .melds import _melds
-from .tiles import _boxes, _check_bamboo, _check_man, _match, _normal, _orient, paper_visible
+from .tiles import (
+    _boxes,
+    _check_bamboo,
+    _check_man,
+    _man_evidence,
+    _match,
+    _normal,
+    _orient,
+    paper_visible,
+)
+from .reflections import lit_bonus
 from .scoreboard import read_table_info
 
 
@@ -121,7 +132,37 @@ def _retry_river(im, cut, seat, shear, turns, name, score):
     return name, score
 
 
-def _rivers(im, boxes, scale, top, warnings):
+def _far_numeral(im, box, shear, bonus):
+    """Require aligned black digits even when the lower red suit is washed out."""
+    x, y, w, h = box
+    if y < 1 or not any(code.endswith("m") for code in bonus):
+        return None
+    # A one-pixel change at this distance can expose or hide the bevel.
+    views = [
+        _orient(im, (x, y + start, w, h - start + end), -2, shear, pad=0.015)
+        for start, end in ((0, 0), (-1, 0), (-1, -1))
+    ]
+    digits = [_man_evidence(view) for view in views]
+    if not all(digits) or len({d[0] for d in digits}) != 1:
+        return None
+    code = digits[0][0]
+    if code not in bonus:
+        return None
+    # Between glints the numeral alone must be distinct on all three views.
+    quality = min(d[1] for d in digits)
+    gap = min(d[2] for d in digits)
+    if quality >= 0.87 and gap >= 0.08:
+        return code, round(quality, 3)
+    if quality < 0.73 or gap < 0.03:
+        return None
+    # During the sweep also require a full-face match on two placements.
+    views.append(_orient(im, (x, y, w, h + 1), -2, shear, pad=0.015))
+    reflected = [lit_bonus(v, bonus, river=True) for v in views]
+    hits = [r[1] for r in reflected if r and r[0] == code]
+    return (code, min(hits)) if len(hits) >= 2 else None
+
+
+def _rivers(im, boxes, scale, top, warnings, bonus=()):
     # The four rows follow a slight perspective. Project side columns back
     # onto a straight line before sorting each player's discards.
     im, boxes = river_tints(im, boxes, scale, top)
@@ -163,9 +204,7 @@ def _rivers(im, boxes, scale, top, warnings):
         name, score = _match(face, (1, 3) if sideways else (0,))
         if score < 0.76:
             choices = [(name, score)] + [
-                _match(
-                    _orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,)
-                )
+                _match(_orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,))
                 for p in (0.026, 0.075)
             ]
             name, score = max(choices, key=lambda t: t[1])
@@ -197,6 +236,17 @@ def _rivers(im, boxes, scale, top, warnings):
             name, score = _retry_river(
                 im, (x, y, w, h), seat, shear, (1, 3) if sideways else (0,), name, score
             )
+        if score < 0.65 and h <= 19:
+            # A bevel at the very edge of a downscaled white dragon can
+            # dominate a normalized crop. The entire interior must be blank.
+            paper = face[9:-9, 9:-9]
+            if paper.min() > 160 and 201 < paper.mean() < 235 and paper.std() < 6:
+                name, score = "5z", 0.90
+        if not sideways and score < 0.80 and not name.startswith("0"):
+            reflected = lit_bonus(face, bonus, river=True)
+            if reflected is None and seat == 2 and name.endswith("m"):
+                reflected = _far_numeral(im, (x, y, w, h), shear, bonus)
+            name, score = reflected or (name, score)
         buckets[seat].append((rank, name, score, sideways, box))
     rivers, riichi = [], []
     for seat, rows in enumerate(buckets):
@@ -218,7 +268,7 @@ def _rivers(im, boxes, scale, top, warnings):
     return rivers, riichi, riichi_at, [[list(r[4]) for r in row] for row in buckets]
 
 
-def recognize_frame(im):
+def recognize_frame(im, *, history=()):
     """Read an H×W×3 uint8 BGR frame without moving or editing it.
 
     The hand order, scores and [x, y, width, height] boxes are aligned.
@@ -240,19 +290,24 @@ def recognize_frame(im):
     warnings = []
     if len(boxes) > 350:
         raise ValueError("场景过于复杂。")
+    dora = _dora(im, boxes, scale, top, warnings)
+    bonuses = bonus_faces(dora)
+    tiles = clear_glints(im, history, boxes, hand_boxes, scale, top)
     raw_hand = []
     for box in hand_boxes:
-        face = _orient(im, box)
+        face = _orient(tiles, box)
         name, score = red_glint(face) or _match(face)
         if score < 0.78:
             name, score = reflected_face(face) or (name, score)
         if score < 0.72:
             choices = [(name, score)] + [
-                _match(_orient(im, box, pad=p)) for p in (0.022, 0.065, 0.094)
+                _match(_orient(tiles, box, pad=p)) for p in (0.022, 0.065, 0.094)
             ]
             best, best_score = max(choices, key=lambda c: c[1])
             if best_score > 0.73 and (name == best or sum(v == best for v, _ in choices) >= 2):
                 name, score = best, best_score
+        if score < 0.84 and not name.startswith("0"):
+            name, score = lit_bonus(face, bonuses) or (name, score)
         raw_hand.append((name, score))
     if not raw_hand or sum(s > 0.56 for _, s in raw_hand) < max(1, len(raw_hand) / 2):
         raise ValueError("未辨认出有效手牌。")
@@ -262,13 +317,14 @@ def recognize_frame(im):
     hand = [r[0] for r in raw_hand]
     concealed = []
     meld_boxes = [[], [], [], []]
-    groups = _melds(im, boxes, scale, top, hand_boxes, warnings, concealed, face_boxes=meld_boxes)
+    groups = _melds(
+        tiles, boxes, scale, top, hand_boxes, warnings, concealed, face_boxes=meld_boxes
+    )
     calls = [sum(g, []) for g in groups]
     size = len(hand) + 3 * len(groups[0])
     if size not in (13, 14):
         warnings.append(Issue("hand", 0))
-    dora = _dora(im, boxes, scale, top, warnings)
-    rivers, riichi, riichi_at, river_boxes = _rivers(im, boxes, scale, top, warnings)
+    rivers, riichi, riichi_at, river_boxes = _rivers(tiles, boxes, scale, top, warnings, bonuses)
     visible = Counter(_normal(t) for t in hand + sum(calls, []) + sum(rivers, []) + dora)
     excess = [name for name, total in visible.items() if total > 4]
     if excess:

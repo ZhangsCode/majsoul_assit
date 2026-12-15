@@ -88,6 +88,8 @@ def check_grid():
         "bright-8s",
         "right-east",
         "pon-green",
+        "late-melds",
+        "double-dora",
         "nine-terminals",
     ):
         case = CASES[name]["board"]
@@ -95,10 +97,16 @@ def check_grid():
         for width in (2560, 1920, 1600, 1440, 1366, 1280, 1100, 960, 854, 800):
             image = resize(frame(name), width)
             data = recognize_frame(image)
-            keys = ("hand", "dora", "calls", "rivers", "warnings")
+            keys = ("hand", "dora", "calls", "callGroups", "rivers", "warnings")
             check_values({key: case.get(key, reference[key]) for key in keys}, data, (name, width))
             for seat, calls in enumerate(data["calls"]):
-                assert len(data["meld_boxes"][seat]) == len(unpack(calls)), (name, width, seat)
+                # A closed kan exposes the two middle faces only.
+                hidden = 2 * sum(case.get("concealedKan", [])) if seat == 0 else 0
+                assert len(data["meld_boxes"][seat]) == len(unpack(calls)) - hidden, (
+                    name,
+                    width,
+                    seat,
+                )
             if case["last"] and name not in ("chi", "north-dora", "pass-2m"):
                 assert glow_evidence(image, data) == (case["last"], False), (name, width)
             if name == "right-east":

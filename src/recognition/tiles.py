@@ -140,39 +140,76 @@ def _man_references():
     return np.stack(refs)
 
 
-def _check_man(face, name, score, *, corroborated=False):
-    """Read the upper numeral after rotating to the player's view."""
-    if not name.endswith("m") or score >= 0.82:
-        return name, score
+def _man_evidence(face):
+    """Return the best ordinary numeral, similarity and gap to the runner-up."""
     # Require a lower red 萬 and a black upper digit. In particular, never
     # replace a red five on the basis of a stray dark pixel in its top half.
     r = face[:, :, 2].astype(np.int16)
     red = r - face[:, :, 1] > 45
     mid = face.shape[0] // 2
     if red[mid:].mean() < 0.08 or red[: mid - 3].mean() > 0.045:
-        return name, score
+        return None
     digit = _man_digit(face)
     if digit is None:
-        return name, score
+        return None
     sims = np.einsum("ijk,k->ij", _man_references(), digit).max(axis=1)
     first, second = np.argsort(-sims)[:2]
-    label = f"{first+1}m"
+    return f"{first+1}m", float(sims[first]), float(sims[first] - sims[second])
+
+
+def _check_man(face, name, score, *, corroborated=False):
+    """Read the upper numeral after rotating to the player's view."""
+    if not name.endswith("m") or score >= 0.82:
+        return name, score
+    evidence = _man_evidence(face)
+    if not evidence:
+        return name, score
+    label, quality, gap = evidence
     # Disagreeing with the full-face matcher requires a clearer margin.
     margin = 0.18 if label != name else 0.13
     # The caller must verify a unique legal set or consistent stroke readings
     # from three shifted crops. Never use this for concealed hand tiles.
-    if corroborated and name != "0m" and sims[first] >= 0.82:
+    if corroborated and name != "0m" and quality >= 0.82:
         margin = 0.115
-    if sims[first] >= 0.70 and sims[first] - sims[second] >= margin:
-        return label, round(float(sims[first]), 3)
+    if quality >= 0.70 and gap >= margin:
+        return label, round(quality, 3)
     return name, score
 
 
 def _check_bamboo(face, name, score):
     """A dark side bevel can make a thin two look like two columns of bamboo."""
-    if name not in ("2s", "4s") or score >= 0.74:
+    if score >= 0.74:
         return name, score
     b, g, r = cv2.split(face.astype(np.int16))
+    if score < 0.54:
+        # The 9 has green stalks on BOTH sides of a red central column
+        # in every third. Tiny side tiles can otherwise look like red dots.
+        stems = (g > r + 11) & (g > b + 4)
+        red = (r > g + 26) & (r > b + 25)
+        if all(0.05 < q.mean() < 0.22 for q in np.array_split(red, 3)) and all(
+            q.mean() > 0.12 for q in np.array_split(stems, 3)
+        ):
+            cols = np.where(red)[1]
+            left, right = np.percentile(cols, (2, 98))
+            if (
+                0.10 * face.shape[1] < right - left < 0.34 * face.shape[1]
+                and 0.32 * face.shape[1] < (left + right) / 2 < 0.68 * face.shape[1]
+                and min(stems[:, : int(left)].mean(), stems[:, int(right) + 1 :].mean()) > 0.12
+            ):
+                return "9s", 0.70
+        if (
+            name in ("2s", "4s")
+            and not red.any()
+            and all(q.mean() > 0.07 for q in np.array_split(stems, 4))
+        ):
+            left, right = np.percentile(np.where(stems)[1], (1, 99))
+            if (
+                0.11 * face.shape[1] < right - left < 0.35 * face.shape[1]
+                and 0.12 * face.shape[1] < left < right < 0.88 * face.shape[1]
+            ):
+                return "2s", 0.68
+    if name not in ("2s", "4s"):
+        return name, score
     green = (g - r > 15) & (g - b > 4) & (g < 210)
     if not 0.09 < green.mean() < 0.26 or min(t.mean() for t in np.array_split(green, 4)) < 0.07:
         return name, score

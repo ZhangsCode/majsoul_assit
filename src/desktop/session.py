@@ -10,6 +10,7 @@ from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
 from .autoplay import SAMPLE_MS as AUTO_MS
 from .capture import capture, foreground
+from .clip import RecentFrames
 
 SAMPLE_MS = 1000
 CHECK_MS = 100
@@ -58,6 +59,11 @@ class Session(QObject):
         self.tick = QTimer(self)
         self.tick.setTimerType(Qt.PreciseTimer)
         self.tick.timeout.connect(self.sample)
+        self.clip = RecentFrames()
+        self.recording = False
+        self.record = QTimer(self)
+        self.record.setTimerType(Qt.PreciseTimer)
+        self.record.timeout.connect(self.capture_extra)
         self.retry = QTimer(self)
         self.retry.setSingleShot(True)
         self.retry.timeout.connect(self.sample)
@@ -66,6 +72,41 @@ class Session(QObject):
         self.review()
         self.guard.start(CHECK_MS)
         self.tick.start(SAMPLE_MS)
+
+    def set_recording(self, enabled):
+        if self.closing or self.recording == enabled:
+            return
+        self.recording = enabled
+        self.hold_input("复核当前牌桌")
+        self.invalidate()
+        if enabled:
+            self.record.start(self.clip.interval_ms)
+        else:
+            self.record.stop()
+        if self.running and self.target:
+            self.retry.start(1)
+
+    def capture_extra(self):
+        # Capture only. Recognition still runs once per normal analysis tick.
+        if self.closing or not self.recording or not self.running or self.switching:
+            return
+        if not self.clip.due(self.clock()):
+            return
+        rect = self.target
+        if not rect or (self.player is not None and self.player.busy):
+            return
+        if self.locate() != rect:
+            self.review()
+            return
+        stamp = self.clock()
+        try:
+            image = self.grab(rect)
+        except Exception:
+            image = None
+        if self.locate() != rect or image is None or not np.any(image[::45, ::45] > 55):
+            self.clip.clear()
+            return
+        self.clip.push(stamp, image)
 
     def switch_engine(self, key, engine):
         """Invalidate old advice immediately and warm the new engine off the UI thread."""
@@ -131,6 +172,7 @@ class Session(QObject):
     def invalidate(self, *, new_window=False):
         self.retry.stop()
         self.epoch += 1
+        self.clip.clear()
         self.view.clear()
         self.shown_at = None
         if not self.closing:
@@ -195,7 +237,14 @@ class Session(QObject):
             self.view.status("未能读取可见牌桌", "请保持窗口可见，并完整放在一台显示器内。")
             return
         self.pending = True
-        task = self.executor.submit(self.pipeline.process, frame, stamp)
+        analyze_clip = getattr(self.pipeline, "process_clip", None)
+        history = self.clip.recent(stamp) if self.recording and analyze_clip else ()
+        if self.recording:
+            self.clip.push(stamp, frame)
+        if history:
+            task = self.executor.submit(analyze_clip, frame, stamp, history)
+        else:
+            task = self.executor.submit(self.pipeline.process, frame, stamp)
         source = frame if self.player is not None and self.player.active else None
 
         def post(future):
@@ -221,6 +270,7 @@ class Session(QObject):
         self.shown_at = stamp
         result = future.result()
         if isinstance(result, Analysis) and result.observation.modal:
+            self.clip.clear()
             self.hold_input("等待弹窗关闭")
         elif self.player is not None and self.player.active and source and source[0] is not None:
             result = self.player.process(rect, result, stamp, source[0])
@@ -241,6 +291,7 @@ class Session(QObject):
         self.closing = True
         if self.player is not None and self.player.active:
             self.player.stop("已关闭")
+        self.record.stop()
         self.tick.stop()
         self.guard.stop()
         self.invalidate()
