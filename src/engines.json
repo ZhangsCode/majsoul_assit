@@ -4,12 +4,20 @@
     "rules": {
       "label": "日麻规则",
       "command": ["{node}", "decision/worker.js", "rules"],
-      "timeoutMs": 700
+      "timeoutMs": 700,
+      "warmupMs": 3000
     },
     "kobalab": {
       "label": "Kobalab 牌效",
       "command": ["{node}", "decision/worker.js", "kobalab"],
-      "timeoutMs": 700
+      "timeoutMs": 700,
+      "warmupMs": 3000
+    },
+    "jianyang": {
+      "label": "JianYangAI",
+      "command": ["{python}", "-B", "-E", "decision/jianyang/worker.py"],
+      "timeoutMs": 1000,
+      "warmupMs": 10000
     }
   }
 }

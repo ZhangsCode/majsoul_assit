@@ -9,7 +9,7 @@ from .choices import bright_face, read_choices
 from .grid import fit_hand_cells, hand_grid, red_glint, reflected_face, river_grid, river_tints
 from .melds import _melds
 from .tiles import _boxes, _check_bamboo, _check_man, _match, _normal, _orient, paper_visible
-from .winds import read_winds
+from .scoreboard import read_table_info
 
 
 def _compact(tiles):
@@ -87,6 +87,40 @@ def _dora(im, boxes, scale, top, warnings):
     return [x[0] for x in values]
 
 
+def _retry_river(im, cut, seat, shear, turns, name, score):
+    """Resolve low-resolution border or pointer interference by independent crops."""
+    x, y, w, h = cut
+    if y <= 0 or h < 11:
+        return name, score
+    readings = []
+    for shift, end in ((-1, -1), (0, -1), (-1, 0)):
+        for pad in (0.032, 0.060, 0.090):
+            # A one-pixel shift at the top or bottom can remove a dark bevel.
+            face = _orient(im, (x, y + shift, w, h + end - shift), -seat, shear, pad=pad)
+            readings.append(_match(face, turns))
+            if seat == 2 and h <= 21:
+                readings.append(_match(face, turns, resolution=(18, 15)))
+    per_crop = len(readings) // 3
+    supports = [
+        max(readings[i : i + per_crop], key=lambda r: r[1])
+        for i in range(0, len(readings), per_crop)
+    ]
+    readings.sort(key=lambda r: -r[1])
+    best, quality = readings[0]
+    # Require agreement in both placements, not just a lucky high maximum.
+    if (
+        quality >= 0.65
+        and min(q for _, q in readings[:3]) >= 0.60
+        and all(n == best for n, _ in readings[:3])
+        and sum(n == best and q >= 0.55 for n, q in supports) >= 2
+        and all(n == best or q < quality - 0.12 for n, q in readings)
+        and (best != "5z" or sum(n == "5z" for n, _ in readings) >= 4)
+        and (name[0] != "0" or name == best)
+    ):
+        return best, quality
+    return name, score
+
+
 def _rivers(im, boxes, scale, top, warnings):
     # The four rows follow a slight perspective. Project side columns back
     # onto a straight line before sorting each player's discards.
@@ -129,7 +163,9 @@ def _rivers(im, boxes, scale, top, warnings):
         name, score = _match(face, (1, 3) if sideways else (0,))
         if score < 0.76:
             choices = [(name, score)] + [
-                _match(_orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,))
+                _match(
+                    _orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,)
+                )
                 for p in (0.026, 0.075)
             ]
             name, score = max(choices, key=lambda t: t[1])
@@ -139,6 +175,28 @@ def _rivers(im, boxes, scale, top, warnings):
         if not sideways:
             name, score = _check_man(face, name, score)
             name, score = _check_bamboo(face, name, score)
+            if seat == 2 and y > 0 and name in ("1m", "2m", "3m") and score < 0.72:
+                # The top strokes of 二 and 三 can blend at the far edge.
+                # Require the same isolated digit across three crop placements.
+                digits = [
+                    _check_man(
+                        _orient(im, (x, y + j, w, h - j), -seat, shear, 0.06),
+                        name,
+                        score,
+                        corroborated=True,
+                    )
+                    for j in (-1, 0, 1)
+                ]
+                if (
+                    len({n for n, _ in digits}) == 1
+                    and min(q for _, q in digits) >= 0.82
+                    and sum(q >= 0.84 for _, q in digits) >= 2
+                ):
+                    name, score = min(digits, key=lambda pair: pair[1])
+        if seat and score < 0.54:
+            name, score = _retry_river(
+                im, (x, y, w, h), seat, shear, (1, 3) if sideways else (0,), name, score
+            )
         buckets[seat].append((rank, name, score, sideways, box))
     rivers, riichi = [], []
     for seat, rows in enumerate(buckets):
@@ -153,7 +211,11 @@ def _rivers(im, boxes, scale, top, warnings):
             warnings.append(Issue("river", seat))
         elif low:
             warnings.append(Issue("river", seat, low))
-    return rivers, riichi, [[list(r[4]) for r in row] for row in buckets]
+    riichi_at = [
+        next((j for j, r in enumerate(row) if r[3]), None) if riichi[i] else None
+        for i, row in enumerate(buckets)
+    ]
+    return rivers, riichi, riichi_at, [[list(r[4]) for r in row] for row in buckets]
 
 
 def recognize_frame(im):
@@ -206,22 +268,23 @@ def recognize_frame(im):
     if size not in (13, 14):
         warnings.append(Issue("hand", 0))
     dora = _dora(im, boxes, scale, top, warnings)
-    rivers, riichi, river_boxes = _rivers(im, boxes, scale, top, warnings)
+    rivers, riichi, riichi_at, river_boxes = _rivers(im, boxes, scale, top, warnings)
     visible = Counter(_normal(t) for t in hand + sum(calls, []) + sum(rivers, []) + dora)
     excess = [name for name, total in visible.items() if total > 4]
     if excess:
         warnings.append(Issue("count"))
-    field, seat = read_winds(im, scale, top)
+    info = read_table_info(im, scale, top)
     choices, unclear = read_choices(im, boxes, hand_boxes, scale)
     return dict(
-        round=field,
-        seat=seat,
+        **info,
         hand=_compact(hand),
         melds=[_compact(g) for g in groups[0]],
         concealedKan=concealed,
         rivers=[_compact(r) for r in rivers],
         calls=[_compact(c) for c in calls],
+        callGroups=[[_compact(g) for g in row] for row in groups],
         riichi=riichi,
+        riichiAt=riichi_at,
         dora=_compact(dora),
         warnings=warnings,
         boxes=[list(b) for b in hand_boxes],

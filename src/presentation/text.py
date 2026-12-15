@@ -1,6 +1,6 @@
 """View text only. No Qt, subprocess or recognition imports."""
 
-from core.contracts import SEATS, Analysis
+from core.contracts import SEATS, WINDS, Analysis
 
 
 def tile_name(tile):
@@ -18,7 +18,14 @@ def view_data(result: Analysis) -> dict:
     board = obs.board
     if board is None:
         return item
-    item.update(round=board.round, seat=board.seat)
+    item.update(
+        round=board.round,
+        seat=board.seat,
+        handNumber=board.hand_number,
+        remaining=board.remaining,
+        honba=board.honba,
+        riichiSticks=board.riichi_sticks,
+    )
     if result.selection is not None and result.selection in obs.layout.choices:
         group = result.selection
         return dict(
@@ -100,7 +107,78 @@ def caption(item):
 
 def winds(item):
     table = dict(zip("ESWN", "东南西北"))
-    return table.get(item.get("round"), "？") + "场  ·  自风" + table.get(item.get("seat"), "？")
+    n = item.get("handNumber")
+    round_name = table.get(item.get("round"), "？") + ("一二三四"[n - 1] + "局" if n else "场")
+    left = item.get("remaining")
+    return (
+        round_name
+        + "  ·  自风"
+        + table.get(item.get("seat"), "？")
+        + (f"  ·  余 {left}" if left is not None else "")
+    )
+
+
+def scores_text(board):
+    return "   ".join(
+        f"{seat} {board.points[i]:,}" if board.points is not None else f"{seat} —"
+        for i, seat in enumerate(SEATS)
+    )
+
+
+def round_text(board):
+    if not board:
+        return "等待计分盘"
+    n = board.hand_number
+    title = ("东南西北"[WINDS.index(board.round)] if board.round else "？") + (
+        "一二三四"[n - 1] + "局" if n else "场"
+    )
+    show = lambda v: "—" if v is None else str(v)
+    seat = "东南西北"[WINDS.index(board.seat)] if board.seat else "？"
+    return "  ·  ".join(
+        (
+            title,
+            "自风" + seat,
+            "余 " + show(board.remaining),
+            "供托 " + show(board.riichi_sticks),
+            "本场 " + show(board.honba),
+        )
+    )
+
+
+def journal_text(board):
+    lines = []
+    if board.history:
+        lines.append("按出牌顺序记录" if board.history.ordered else "仅确认各家内部顺序")
+        if board.history.ordered:
+            recent = [
+                SEATS[e.seat] + tile_name(e.tiles)
+                for e in board.history.events
+                if e.kind == "discard"
+            ]
+            if recent:
+                lines.append("最近弃牌   " + " → ".join(recent[-5:]))
+        for i, seat in enumerate(SEATS):
+            tiles = [
+                tile_name(e.tiles) + ("¹" if e.riichi else "")
+                for e in board.history.events
+                if e.kind == "discard" and e.seat == i
+            ]
+            lines.append(seat + "   " + (" ".join(tiles) or "—"))
+        if any(e.riichi for e in board.history.events):
+            lines.append("¹ 为立直横牌")
+        for event in board.history.events:
+            if event.kind == "call" and event.source is not None:
+                lines.append(
+                    SEATS[event.seat]
+                    + "鸣了"
+                    + SEATS[event.source]
+                    + "的"
+                    + tile_name(event.taken)
+                )
+        draws = [tile_name(e.tiles) for e in board.history.events if e.kind == "draw"]
+        if draws:
+            lines.append("确认的自摸牌   " + " ".join(draws))
+    return "\n".join(lines)
 
 
 def dora_label(item):

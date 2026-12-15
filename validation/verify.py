@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import QApplication
 from data import check_assets
 from features import check_features
 from replay import load_fonts, check_grid, check_inputs, replay
+from readings import check_crops, check_digits, check_scales
 from decision.engine import load_config
 from overlay import build_pipeline
 
@@ -32,8 +33,11 @@ def main():
     check_assets()
     check_features()
     check_inputs()
+    check_crops()
+    check_digits()
     if args.full:
         check_grid()
+        check_scales()
     QApplication.setAttribute(Qt.AA_DisableHighDpiScaling, True)
     app = QApplication.instance() or QApplication([])
     load_fonts()
@@ -63,8 +67,20 @@ def main():
             pipe.close()
     if args.full:
         from sequences import check_hover
+        from decision.jianyang import installed
 
         check_hover()
+        if installed():
+            from jianyang import check_jianyang
+
+            count, n, k = check_jianyang()
+            runs += count
+            frames += n
+            clicks += k
+        else:
+            print(
+                "SKIP JianYangAI live model replays (optional models not installed).", flush=True
+            )
         print(f"OK   {frames} frames, {clicks} simulated clicks in Qt", flush=True)
     app.quit()
     print(f"PASS  {runs} screenshot pipeline runs, no desktop input.", flush=True)

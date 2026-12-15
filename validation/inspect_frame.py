@@ -39,6 +39,11 @@ def analyze(name, *, state_only=False, engine=None):
         finally:
             reader.close()
     config = load_config(engine)
+    if config.key == "jianyang":
+        from decision.jianyang import installed
+
+        if not installed():
+            raise ValueError("请先双击项目中的「安装JianYangAI.cmd」安装可选模型。")
     pipeline = build_pipeline(config)
     try:
         result = pipeline.process(image, 1.0)

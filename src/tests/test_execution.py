@@ -82,6 +82,20 @@ class TestExecution(unittest.TestCase):
         for _ in range(3):
             self.assertIsNone(self.frame(r), r)
 
+    def test_confirmation_never_bridges_different_hands_of_match(self):
+        for change in (dict(hand_number=2), dict(honba=1)):
+            self.p.reset()
+            before = position(hand_number=1, honba=0)
+            self.assertIsNone(self.frame(read(before)))
+            after = replace(before, **change)
+            self.assertIsNone(self.frame(read(after)))
+            self.assertIsNotNone(self.frame(read(after)))
+
+    def test_pending_riichi_cannot_reuse_previous_round(self):
+        before = position(actions=("立直", "过"), hand_number=2, honba=0)
+        self.stable(read(before, "立直"))
+        self.refuse(read(replace(before, actions=(), honba=1)))
+
     def test_double_read_one_press_and_timeout(self):
         r = read(position())
         a = self.stable(r)
@@ -136,7 +150,10 @@ class TestExecution(unittest.TestCase):
         self.assertIsNone(tick(selected))
         self.assertIsNone(tick(selected))
 
-        for interrupted in (layout(selected, scores=()), layout(selected, uncertain_controls=True)):
+        for interrupted in (
+            layout(selected, scores=()),
+            layout(selected, uncertain_controls=True),
+        ):
             self.p.reset()
             self.stable(r)
             self.assertIsNone(tick(interrupted))

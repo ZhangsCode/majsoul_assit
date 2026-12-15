@@ -64,7 +64,7 @@ def _seat(board, dx, dy):
     return None
 
 
-def read_winds(im, scale, top):
+def register_board(im, scale, top):
     """Map the hand geometry to the table centre. A missing wind stays unknown."""
     step = scale / 1000
     matrix = np.float32([[step, 0, im.shape[1] * 0.5 - 180 * step], [0, step, top + 232 * step]])
@@ -81,4 +81,14 @@ def read_winds(im, scale, top):
     if value >= 0.56:
         dx, dy = x - 11, y - 9
         field = _glyph(cyan[80 + dy : 110 + dy, 140 + dx : 171 + dx])
-    return field, _seat(board, dx, dy)
+    seat = _seat(board, dx, dy)
+    if field is None:
+        return field, seat, None
+    # Reuse the same registration for digits, including in a title-bar crop.
+    matrix[:, 2] += np.float32([dx * step, dy * step])
+    aligned = cv2.warpAffine(im, matrix, (360, 232), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR)
+    return field, seat, aligned
+
+
+def read_winds(im, scale, top):
+    return register_board(im, scale, top)[:2]

@@ -92,7 +92,7 @@ function respond(s) {
   let partial=!!warnings.length || !dora || !winds.includes(s.seat) || !winds.includes(s.round)
     || ![s.riichi,s.calls,s.rivers].every(a=>Array.isArray(a) && a.length===4);
   const src={hand:s.hand,melds,rivers:rivers.map(pack),calls,riichi,dora,round:s.round,seat:s.seat,
-    concealedKan:s.concealedKan};
+    concealedKan:s.concealedKan,history:s.history};
   const before=analyze(src).rows[0];
   let source='';
   function pass(reason) {
@@ -168,3 +168,4 @@ module.exports=function(state) {
   try { return respond(state); }
   catch { return fail('请核对来牌与牌面'); }
 };
+module.exports.groupName=groupName;

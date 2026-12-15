@@ -20,6 +20,8 @@ RECHECK_MS = 190
 
 class Session(QObject):
     completed = pyqtSignal(object)
+    prepared = pyqtSignal(object)
+    engineChanged = pyqtSignal(str, str)
 
     def __init__(
         self,
@@ -42,11 +44,14 @@ class Session(QObject):
         self.clock = clock
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="table")
         self.completed.connect(self.finish, Qt.QueuedConnection)
+        self.prepared.connect(self._prepared, Qt.QueuedConnection)
+        self.switching = False
         self.running = True
         self.pending = False
         self.closing = False
         self.epoch = 0
         self.target = None
+        self.last_window = None
         self.shown_at = None
         self.guard = QTimer(self)
         self.guard.timeout.connect(self.review)
@@ -61,6 +66,34 @@ class Session(QObject):
         self.review()
         self.guard.start(CHECK_MS)
         self.tick.start(SAMPLE_MS)
+
+    def switch_engine(self, key, engine):
+        """Invalidate old advice immediately and warm the new engine off the UI thread."""
+        if self.closing or self.switching:
+            engine.close()
+            return
+        self.switching = True
+        self.hold_input("切换决策引擎")
+        self.invalidate()
+        work = self.executor.submit(self.pipeline.replace_engine, engine)
+
+        def post(future):
+            if not self.closing:
+                self.prepared.emit((key, future))
+
+        work.add_done_callback(post)
+
+    def _prepared(self, payload):
+        if self.closing:
+            return
+        key, future = payload
+        self.switching = False
+        error = future.exception()
+        self.engineChanged.emit(key, "" if not error else "加载失败，请核对引擎及模型文件")
+        if self.running:
+            self.review()
+            if self.target:
+                self.retry.start(1)
 
     def _mode(self, active, note):
         interval = AUTO_MS if active else SAMPLE_MS
@@ -95,14 +128,19 @@ class Session(QObject):
             else:
                 self.player.stop(reason)
 
-    def invalidate(self):
+    def invalidate(self, *, new_window=False):
         self.retry.stop()
         self.epoch += 1
         self.view.clear()
         self.shown_at = None
         if not self.closing:
             # Same queue as process(), so reset never races the tracker.
-            self.executor.submit(self.pipeline.reset)
+            callback = (
+                self.pipeline.reset
+                if new_window
+                else getattr(self.pipeline, "interrupt", self.pipeline.reset)
+            )
+            self.executor.submit(callback)
 
     def set_paused(self, paused):
         if self.closing:
@@ -128,7 +166,10 @@ class Session(QObject):
             self.player.review(rect)
         if rect != self.target:
             self.target = rect
-            self.invalidate()
+            changed = bool(rect and self.last_window is not None and rect[0] != self.last_window)
+            if rect:
+                self.last_window = rect[0]
+            self.invalidate(new_window=changed)
             if not rect:
                 self.view.status("等待雀魂回到前台", "切回四人牌桌即可继续识别。")
         if self.shown_at is not None and self.clock() - self.shown_at > CLEAR_SECONDS:
@@ -136,7 +177,7 @@ class Session(QObject):
             self.shown_at = None
 
     def sample(self):
-        if self.closing or not self.running or self.pending:
+        if self.closing or not self.running or self.pending or self.switching:
             return
         self.review()
         rect = self.target

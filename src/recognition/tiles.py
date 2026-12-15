@@ -52,8 +52,8 @@ def _signature(bgr):
     return (out / max(1e-6, np.linalg.norm(out))).ravel()
 
 
-@lru_cache(maxsize=1)
-def _templates():
+@lru_cache(maxsize=4)
+def _templates(resolution=None):
     ids, signatures = [], []
     folder = Path(__file__).parent / "templates"
     for path in sorted(folder.glob("??.png")):
@@ -62,6 +62,10 @@ def _templates():
         image = cv2.imdecode(np.frombuffer(path.read_bytes(), dtype=np.uint8), cv2.IMREAD_COLOR)
         face = image[16:125, 3:77].copy()
         face[:19, 57:] = 222  # eliminate the template rank label
+        if resolution:
+            # Match the blur caused by perspective correction on tiny faces.
+            small = cv2.resize(face, resolution, interpolation=cv2.INTER_AREA)
+            face = cv2.resize(small, (74, 74))
         ids.append(path.stem)
         signatures.append(_signature(face))
     if len(ids) != 36:
@@ -69,8 +73,8 @@ def _templates():
     return tuple(ids), np.stack(signatures)
 
 
-def _match(tile, turns=(0,)):
-    ids, signatures = _templates()
+def _match(tile, turns=(0,), *, resolution=None):
+    ids, signatures = _templates(resolution)
     tile = np.rot90(tile, turns[0])
     vec = _signature(tile)
     if vec is None:
@@ -136,8 +140,8 @@ def _man_references():
     return np.stack(refs)
 
 
-def _check_man(face, name, score):
-    """Recheck uncertain river tiles only, after rotating to the player's view."""
+def _check_man(face, name, score, *, corroborated=False):
+    """Read the upper numeral after rotating to the player's view."""
     if not name.endswith("m") or score >= 0.82:
         return name, score
     # Require a lower red 萬 and a black upper digit. In particular, never
@@ -155,6 +159,10 @@ def _check_man(face, name, score):
     label = f"{first+1}m"
     # Disagreeing with the full-face matcher requires a clearer margin.
     margin = 0.18 if label != name else 0.13
+    # The caller must verify a unique legal set or consistent stroke readings
+    # from three shifted crops. Never use this for concealed hand tiles.
+    if corroborated and name != "0m" and sims[first] >= 0.82:
+        margin = 0.115
     if sims[first] >= 0.70 and sims[first] - sims[second] >= margin:
         return label, round(float(sims[first]), 3)
     return name, score
@@ -178,8 +186,15 @@ def _check_bamboo(face, name, score):
     edge = round(0.13 * width)
     trimmed, q = _match(face[:, edge:-edge])
     ink, s = _match(np.where(green[:, :, None], face, 220).astype(np.uint8))
-    if trimmed == ink == "2s" and min(q, s) > max(score, 0.50):
-        return "2s", min(q, s)
+    if trimmed == ink == "2s" and min(q, s) > 0.50:
+        if min(q, s) < 0.56:
+            # Require both a narrow green stripe and agreement with two
+            # independent low-resolution template sets, including all suits.
+            low = [_match(face[:, edge:-edge], resolution=size) for size in ((12, 24), (14, 26))]
+            if all(n == "2s" and value >= 0.68 for n, value in low):
+                return "2s", min(value for _, value in low)
+        if min(q, s) > score:
+            return "2s", min(q, s)
     return name, score
 
 
@@ -233,7 +248,9 @@ def _boxes(im):
                 borderValue=0,
             ),
         ):
-            _, _, cells, _ = cv2.connectedComponentsWithStats(band.astype(np.uint8), connectivity=4)
+            _, _, cells, _ = cv2.connectedComponentsWithStats(
+                band.astype(np.uint8), connectivity=4
+            )
             for x, y, w, h, _ in cells[cells[:, 4] > 0.001 * s * s]:
                 box = int(x), int(y + start), int(w), int(h)
                 if plausible(box) and all(abs(x - b[0]) > 0.054 * s for b in found):

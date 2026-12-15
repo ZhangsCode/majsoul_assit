@@ -13,6 +13,18 @@ class Pipeline:
         self.reader = reader
         self.engine = engine
 
+    def replace_engine(self, new_engine: DecisionEngine):
+        """Run on the same worker queue as process. Keep the old backend on failure."""
+        try:
+            prepare = getattr(new_engine, "prepare", None)
+            if prepare:
+                prepare()
+        except Exception:
+            new_engine.close()
+            raise
+        previous, self.engine = self.engine, new_engine
+        previous.close()
+
     def process(self, frame, stamp: float) -> Analysis:
         try:
             obs = self.reader.read(frame, stamp)
@@ -34,6 +46,11 @@ class Pipeline:
 
     def reset(self):
         self.reader.reset()
+
+    def interrupt(self):
+        # Drop click evidence immediately. The journal can resume only if the
+        # fresh scoreboard identity, counters and river prefixes still agree.
+        getattr(self.reader, "interrupt", self.reader.reset)()
 
     def close(self):
         try:

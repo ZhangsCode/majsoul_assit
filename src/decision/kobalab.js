@@ -29,7 +29,7 @@ function simpleDiscard(state) {
   const visible = hand.concat(rivers.flat(), calls, indicators);
   const seen = MJ.counts(visible);
   if ([34,35,36].some(red => visible.filter(t => t===red).length > 1)) return null;
-  const own = new Set((rivers[0] || []).map(MJ.base));
+  const own = MJ.ownDiscards(state, rivers[0] || []);
   const dora = indicators.map(MJ.nextDora);
   const bonus = t => Number(t >= 34) + dora.filter(b => b === MJ.base(t)).length;
   const rows = [...new Set(hand)].map(tile => {
@@ -62,7 +62,7 @@ function simpleDiscard(state) {
 function advise(state) {
   try {
     const result = simpleDiscard(state);
-    if (result) return result;
+    if (result) return {...result, strategy:'Kobalab 牌效'};
   } catch {
     // The main policy can recover from partial or inconsistent public data.
   }

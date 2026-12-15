@@ -113,6 +113,16 @@ def paint(p, sz, item, details=True, safety=True):
     pieces = [(left, color, 15 if quiet else 17, True)]
     if item.get("autoNote"):
         pieces.insert(0, (item["autoNote"], "#FFD379", 14, True))
+    if item.get("strategy"):
+        pieces.append(
+            (
+                item["strategy"]
+                + (" · " + item["strategyNote"] if item.get("strategyNote") else ""),
+                "#a6dfd1",
+                13,
+                False,
+            )
+        )
     if details:
         if item.get("previous"):
             pieces.append(("刚才  " + item["previous"], "#fff9eb", 14, False))

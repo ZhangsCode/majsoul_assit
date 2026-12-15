@@ -5,7 +5,7 @@ import numpy as np
 from core.contracts import Issue
 
 from .grid import side_cells, side_lane
-from .tiles import _match, _normal, _orient
+from .tiles import _check_man, _match, _normal, _orient
 
 
 def _partition(tiles):
@@ -94,6 +94,7 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
     boxes = side_cells(im, boxes, scale, top)
     center = im.shape[1] / 2
     candidates = [[], [], [], []]
+    alternatives = {}
     own_right = max(b[0] + b[2] for b in hand_boxes)
     own_upper = []
     # Close up-sampled edges can merge the two horizontal faces into one
@@ -102,6 +103,30 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
     fragments = []
     for x, y, w, h in boxes:
         v = (y + h / 2 - top) / scale
+        u = (x + w / 2 - center) / scale
+        if (
+            -0.61 < u < 0.18
+            and 0.016 < v < 0.09
+            and 0.086 <= w / scale < 0.111
+            and 0.032 < h / scale < 0.053
+        ):
+            # Downscaling can connect the two opposite upright faces across
+            # one pixel of bevel. Require separate white interiors on pitch.
+            mask = cv2.inRange(im[y : y + h, x : x + w], (172,) * 3, (255,) * 3)
+            parts = sorted(
+                (int(dx), int(dy), int(a), int(b))
+                for dx, dy, a, b, area in cv2.connectedComponentsWithStats(mask, connectivity=4)[
+                    2
+                ][1:]
+                if 0.038 < a / scale < 0.058 and 0.033 < b / scale < 0.052 and area > 0.35 * a * b
+            )
+            if (
+                len(parts) == 2
+                and 0.038 < (parts[1][0] - parts[0][0]) / scale < 0.052
+                and abs(parts[1][1] - parts[0][1]) <= 1
+            ):
+                fragments.extend((x + dx, y + dy, a, b) for dx, dy, a, b in parts)
+            continue
         if not (
             x > own_right
             and 0.866 < v < 0.921
@@ -211,6 +236,20 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
                     ],
                     key=lambda t: t[1],
                 )
+        if seat and name.endswith("m") and name != "0m" and score < 0.82:
+            variants = [face]
+            if score < 0.65 and y > 0:
+                variants.extend(
+                    _orient(im, (x, y - 1, w, cut[3]), -seat, shear * t, pad=p)
+                    for t, p in ((0.85, 0.09), (1.12, 0.06))
+                )
+            for test in variants:
+                for rotation in turns:
+                    digit, confidence = _check_man(
+                        np.rot90(test, rotation), name, score, corroborated=True
+                    )
+                    if digit != name and confidence >= 0.84:
+                        alternatives.setdefault(tuple(box), set()).add(digit)
         candidates[seat].append((axis, name, score, box))
     for x, y, w, h in own_upper:
         for axis, name, score, (x0, y0, w0, h0) in candidates[0]:
@@ -249,11 +288,20 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
         else:
             rows = [r[:3] for r in rows]
         tiles = [name for _, name, _ in rows]
+        if seat and _partition(tiles) is None:
+            for j, box in enumerate(visible_boxes):
+                alts = alternatives.get(tuple(box), ())
+                if rows[j][2] < 0.65 and len(alts) == 1 and next(iter(alts)) in tiles:
+                    tiles[j] = next(iter(alts))
         if any(name != tiles[0] for name in tiles) and len(tiles) == 3:
             # Accept an unambiguous pon correction only if two readings agree
             # and the third is weak; surface the correction for manual review.
             reliable = [_normal(n) for _, n, s in rows if s > 0.58]
-            if len(reliable) == 2 and reliable[0] == reliable[1] and min(r[2] for r in rows) < 0.42:
+            if (
+                len(reliable) == 2
+                and reliable[0] == reliable[1]
+                and min(r[2] for r in rows) < 0.42
+            ):
                 tiles = [n if s > 0.58 else reliable[0] for _, n, s in rows]
         # A concealed kan exposes only two central faces. Avoid guessing when
         # they differ, or when a cropped pon is plausible.
@@ -263,6 +311,17 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
         elif not seat and len(rows) == 2 and _normal(tiles[0]) == _normal(tiles[1]):
             warnings.append(Issue("meld", 0))
         groups = _partition(tiles)
+        if not groups and seat and len(rows) >= 3 and len(rows) == len(tiles):
+            # Consider a single, independently confirmed numeral correction.
+            # Do not fill a missing face by copying a neighbouring pon.
+            legal = []
+            for i, box in enumerate(visible_boxes):
+                for replacement in alternatives.get(tuple(box), ()):
+                    revised = _partition(tiles[:i] + [replacement] + tiles[i + 1 :])
+                    if revised:
+                        legal.append(revised)
+            if len(legal) == 1:
+                groups = legal[0]
         if not groups and len(rows) > 3 and seat in (1, 3):
             # A player avatar or the end of the wall occasionally enters
             # the outer edge of the strip. Drop a weak isolated detection

@@ -13,6 +13,34 @@ from core.contracts import PROTOCOL_VERSION, Board, Reply
 from core.lines import LineProcess
 
 ROOT = Path(__file__).resolve().parents[1]
+PREFERENCE = ROOT.parent / "local" / "engine.local.json"
+
+
+def menu_configs(path=ROOT / "engines.json"):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    options = {}
+    for name in data["engines"]:
+        try:
+            options[name] = load_config(name, path)
+        except ValueError:
+            continue
+    return options
+
+
+def saved_engine(path=PREFERENCE):
+    try:
+        key = json.loads(path.read_text("utf-8"))["active"]
+        return key if isinstance(key, str) else None
+    except (OSError, TypeError, ValueError, KeyError):
+        return None
+
+
+def remember_engine(key, path=PREFERENCE):
+    """Persist only the key. Never write executable paths, game data or F8 mode."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"active": key}), encoding="utf8")
+    tmp.replace(path)
 
 
 def _executable(value: str, root: Path) -> str:
@@ -41,6 +69,7 @@ class EngineConfig:
     command: tuple[str, ...]
     timeout: float
     root: Path
+    warmup: float = 0.0
 
 
 def load_config(key: str | None = None, path: Path = ROOT / "engines.json") -> EngineConfig:
@@ -53,6 +82,7 @@ def load_config(key: str | None = None, path: Path = ROOT / "engines.json") -> E
         label = item["label"]
         args = item["command"]
         ms = item.get("timeoutMs", 700)
+        warm = item.get("warmupMs", 0)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("无法读取引擎配置，请检查 engines.json 中的 active 与 engines。") from exc
     if (
@@ -65,9 +95,13 @@ def load_config(key: str | None = None, path: Path = ROOT / "engines.json") -> E
         or not all(isinstance(s, str) and s for s in args)
         or type(ms) is not int
         or not 50 <= ms <= 1000
+        or type(warm) is not int
+        or not 0 <= warm <= 15000
     ):
         raise ValueError("引擎配置无效，请核对名称、命令参数和超时时间。")
-    return EngineConfig(selected, label, (_executable(args[0], root), *args[1:]), ms / 1000, root)
+    return EngineConfig(
+        selected, label, (_executable(args[0], root), *args[1:]), ms / 1000, root, warm / 1000
+    )
 
 
 class JsonEngine:
@@ -78,7 +112,24 @@ class JsonEngine:
         self.transport = LineProcess(list(config.command), cwd=config.root)
         self.sequence = 0
 
+    def prepare(self):
+        if not self.config.warmup:
+            return
+        child = self.transport.proc
+        if child is not None and child.poll() is None:
+            return
+        result = self.transport.send(b'{"version":1,"id":0,"warmup":true}', self.config.warmup)
+        if (
+            result != {"version": 1, "id": 0, "ready": True}
+            or type(result["version"]) is not int
+            or type(result["id"]) is not int
+            or result["ready"] is not True
+        ):
+            self.transport.stop(abort=True)
+            raise ValueError("决策引擎未就绪，请检查模型安装。")
+
     def decide(self, board: Board) -> Reply:
+        self.prepare()
         self.sequence += 1
         request = {"version": PROTOCOL_VERSION, "id": self.sequence, "state": board.to_wire()}
         payload = json.dumps(

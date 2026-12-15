@@ -1,9 +1,12 @@
 """Assemble a pixel-free board and a client-pixel layout from the same frame."""
 
+from dataclasses import replace
+
 import numpy as np
 from core.contracts import SEATS, Board, Discard, Layout, Observation, unpack
 
 from .actions import Buttons
+from .history import RoundMemory
 from .table import recognize_frame
 from .tracking import Timeline, glow_evidence
 
@@ -34,8 +37,13 @@ class TableReader:
     def __init__(self):
         self.buttons = Buttons()
         self.timeline = Timeline()
+        self.memory = RoundMemory()
 
     def reset(self):
+        self.memory.clear()
+        self.interrupt()
+
+    def interrupt(self):
         self.timeline.clear()
 
     def close(self):
@@ -49,12 +57,12 @@ class TableReader:
             and frame.shape[2] == 3
             and _modal(frame)
         ):
-            self.reset()
+            self.interrupt()
             return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
         try:
             data = recognize_frame(frame)
         except ValueError:
-            self.reset()
+            self.interrupt()
             return Observation(status="等待清晰牌桌")
 
         boxes = tuple(tuple(box) for box in data["boxes"])
@@ -73,8 +81,9 @@ class TableReader:
             or np.mean(data["scores"]) < 0.765
         ):
             status = "手牌待确认"
+        trustworthy_tiles = not status
         if status:
-            self.reset()
+            self.interrupt()
         else:
             marks = self.buttons.locate(frame, boxes)
             data["actions"] = list(marks)
@@ -115,7 +124,19 @@ class TableReader:
             actions=tuple(marks),
             last=last,
             warnings=tuple(data["warnings"]),
+            hand_number=data.get("handNumber"),
+            remaining=data.get("remaining"),
+            points=data.get("points"),
+            riichi_sticks=data.get("riichiSticks"),
+            honba=data.get("honba"),
+            east_only=data.get("eastOnly"),
+            call_groups=tuple(tuple(row) for row in data.get("callGroups", ())),
+            riichi_at=tuple(data.get("riichiAt", ())),
         )
+        # A missed action highlight prevents a decision. It does not erase a
+        # clear river observed just before another player claims its last tile.
+        if trustworthy_tiles:
+            board = replace(board, history=self.memory.observe(board, stamp))
         layout = Layout(
             boxes,
             marks,

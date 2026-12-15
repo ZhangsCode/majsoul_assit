@@ -1,6 +1,7 @@
 {
   "chi": {
     "board": {
+      "handNumber": 2, "remaining": 64, "points": [23700, 25000, 25000, 26300], "riichiSticks": 0, "honba": 0,
       "hand": "235567m444p2347s", "melds": [], "round": "E", "seat": "W", "dora": "2s",
       "actions": ["吃", "过"], "last": {"seat": 3, "tile": "4m"}
     },
@@ -8,10 +9,13 @@
   },
   "wind-detail": {
     "crop": {"scale": 1010, "top": -270},
-    "board": {"round": "E", "seat": "E"}
+    "board": {
+      "handNumber": 2, "remaining": 64, "points": [27500, 24600, 24600, 23300],
+      "round": "E", "seat": "E"}
   },
   "meld-wait": {
     "board": {
+      "handNumber": 2, "remaining": 23, "points": [27500, 24600, 24600, 23300], "riichiSticks": 0, "honba": 0,
       "hand": "5m666p899s", "melds": ["456s", "777m"], "round": "E", "seat": "E",
       "dora": "2p4z8s", "actions": [], "last": null
     },
@@ -19,6 +23,7 @@
   },
   "north-dora": {
     "board": {
+      "handNumber": 4, "remaining": 68, "points": [22600, 12600, 36600, 28200], "riichiSticks": 0, "honba": 0,
       "hand": "38m159p12566s145z", "melds": [], "round": "E", "seat": "W", "dora": "3z",
       "actions": ["碰", "过"], "last": {"seat": 2, "tile": "6s"}
     },
@@ -28,6 +33,7 @@
   },
   "decline-kan": {
     "board": {
+      "handNumber": 4, "remaining": 9, "points": [22600, 12600, 36600, 28200], "riichiSticks": 0, "honba": 0,
       "hand": "67m123579999p662s", "melds": [], "round": "E", "seat": "W",
       "dora": "3z5s", "actions": ["杠", "过"], "last": null
     },
@@ -35,6 +41,7 @@
   },
   "riichi": {
     "board": {
+      "handNumber": 1, "remaining": 48, "points": [25000, 25000, 25000, 25000], "riichiSticks": 0, "honba": 0,
       "hand": "234599m234p4s222z2s", "melds": [], "round": "E", "seat": "W",
       "dora": "3z", "actions": ["立直", "过"], "last": null
     },
@@ -44,6 +51,7 @@
   },
   "pass-2m": {
     "board": {
+      "handNumber": 3, "remaining": 58, "points": [47700, 4300, 23700, 24300], "riichiSticks": 0, "honba": 1,
       "hand": "2240m6p23678s", "melds": ["444s"], "round": "E", "seat": "E", "dora": "4z",
       "rivers": ["27z31p", "9m1s8m", "4p42m", "1p1s"],
       "actions": ["碰", "过"], "last": {"seat": 2, "tile": "2m"}
@@ -52,6 +60,7 @@
   },
   "right-added-kan": {
     "board": {
+      "handNumber": 3, "remaining": 47, "points": [16700, 25500, 32300, 25500], "riichiSticks": 0, "honba": 0,
       "hand": "24089m5678p2224s", "melds": [], "round": "E", "seat": "S", "dora": "0s",
       "calls": ["", "5555z", "", ""], "warnings": [],
       "rivers": ["1s6z9p1z1m", "9m4z1m1s4m", "6z145m1p", "4z2m8p169m"],
@@ -61,6 +70,7 @@
   },
   "right-chi": {
     "board": {
+      "handNumber": 4, "remaining": 36, "points": [16700, 42500, 15300, 25500], "riichiSticks": 0, "honba": 0,
       "hand": "135589p23467s55z", "melds": [], "round": "E", "seat": "E", "dora": "4s",
       "calls": ["", "456m", "", ""], "warnings": [],
       "actions": [], "last": null
@@ -69,6 +79,7 @@
   },
   "dim-4p": {
     "board": {
+      "handNumber": 4, "remaining": 13, "points": [16700, 42500, 15300, 25500], "riichiSticks": 0, "honba": 0,
       "hand": "135589p23467s55z", "melds": [], "round": "E", "seat": "E", "dora": "4s",
       "calls": ["", "456888m", "", ""], "warnings": [],
       "actions": ["吃", "过"], "last": {"seat": 3, "tile": "4p"}
@@ -77,6 +88,7 @@
   },
   "bright-8s": {
     "board": {
+      "handNumber": 1, "remaining": 40, "points": [25000, 25000, 25000, 25000], "riichiSticks": 0, "honba": 0,
       "hand": "48m116p12556678s", "melds": [], "round": "E", "seat": "W", "dora": "1z",
       "calls": ["", "", "", ""], "warnings": [],
       "actions": ["吃", "过"], "last": {"seat": 3, "tile": "8s"}
@@ -85,6 +97,7 @@
   },
   "nine-terminals": {
     "board": {
+      "handNumber": 1, "remaining": 67, "points": [25000, 25000, 28900, 21100], "riichiSticks": 0, "honba": 1,
       "hand": "1459m1349p6s24675z", "melds": [], "round": "E", "seat": "W", "dora": "9p",
       "calls": ["", "", "", ""], "warnings": [], "rivers": ["", "", "1m", "9s"],
       "actions": ["流局", "过"], "last": null
@@ -96,6 +109,7 @@
   },
   "right-east": {
     "board": {
+      "handNumber": 1, "remaining": 48, "points": [25000, 25000, 25000, 25000], "riichiSticks": 0, "honba": 1,
       "hand": "34s11222z", "melds": ["666z", "234p"], "round": "E", "seat": "S", "dora": "9p",
       "calls": ["666z234p", "", "", "999m"], "warnings": [],
       "rivers": ["8p27m8s55z4s", "43z2s1p51z", "341z9s", "2s4p691s"],

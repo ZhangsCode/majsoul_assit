@@ -41,6 +41,41 @@ def build_pipeline(config):
     return Pipeline(TableReader(), JsonEngine(config))
 
 
+def bind_engines(panel, session, configs, start_key):
+    from decision.engine import JsonEngine, remember_engine
+    from decision.jianyang import installed
+
+    startup = [start_key]
+
+    def choose(key):
+        if key == "jianyang" and not installed():
+            session.hold_input("核对原引擎")
+            session.invalidate()
+            panel.switched(key, "请双击项目中的「安装JianYangAI.cmd」，完成后再选择。")
+            return
+        session.switch_engine(key, JsonEngine(configs[key]))
+
+    def changed(key, error):
+        panel.switched(key, error)
+        if startup:
+            startup.clear()
+        elif not error:
+            try:
+                remember_engine(key)
+            except OSError:
+                panel.origin.setText("本次已切换，无法保存本机偏好")
+
+    panel.engineRequested.connect(choose)
+    session.engineChanged.connect(changed)
+    if start_key != panel.current_key:
+        panel.loading(start_key)
+        choose(start_key)
+        if not session.switching:
+            startup.clear()
+    else:
+        startup.clear()
+
+
 def run():
     args = argparse.ArgumentParser(description=f"{APP_NAME} · 雀魂麻将识别、决策、提示与控制")
     args.add_argument(
@@ -62,7 +97,7 @@ def run():
         pass
     os.environ["QT_AUTO_SCREEN_SCALE_FACTOR"] = "0"
     os.environ["QT_SCALE_FACTOR"] = "1"
-    from decision.engine import load_config
+    from decision.engine import load_config, menu_configs, saved_engine
     from desktop.autoplay import Autoplay
     from desktop.capture import foreground
     from desktop.pointer import WindowsPointer
@@ -81,13 +116,21 @@ def run():
         QMessageBox.information(None, APP_NAME, f"{APP_NAME} 已在运行，请从任务栏切换到助手面板。")
         return 0
     try:
-        config = load_config(options.engine)
-        panel = Panel(config.label)
+        configs = menu_configs()
+        requested = options.engine or saved_engine()
+        if options.engine and options.engine not in configs:
+            raise ValueError("找不到指定引擎，请检查 engines.json。")
+        desired = configs.get(requested) or load_config()
+        config = configs.get("rules", desired) if desired.warmup else desired
+        panel = Panel(
+            config.label, engines={k: v.label for k, v in configs.items()}, selected=config.key
+        )
         pointer = WindowsPointer()
         player = Autoplay(pointer)
         if options.trace_actions:
             trace_actions(player)
         session = Session(build_pipeline(config), panel, player=player)
+        bind_engines(panel, session, configs, desired.key)
         panel.autoChanged.connect(session.set_automatic)
         player.changed.connect(panel.automatic)
         player.clicked.connect(panel.receipt)

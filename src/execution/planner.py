@@ -120,6 +120,8 @@ class Step:
             b.concealed_kan,
             b.round,
             b.seat,
+            b.hand_number,
+            b.honba,
             b.dora,
             b.last,
             tuple(sorted(b.actions)),
@@ -256,7 +258,12 @@ class Planner:
         step = self.pending.step
         m = step.move
         old = m.before
-        same_winds = (old.round, old.seat) == (b.round, b.seat)
+        same_winds = (old.round, old.seat, old.hand_number, old.honba) == (
+            b.round,
+            b.seat,
+            b.hand_number,
+            b.honba,
+        )
         same_hand = b.hand == old.hand and group_keys(old) == group_keys(b)
         if m.action in ROUND_END:
             need(
@@ -374,6 +381,8 @@ class Planner:
             )
         key = (
             step.key,
+            b.hand_number,
+            b.honba,
             b.hand,
             b.melds,
             b.last,

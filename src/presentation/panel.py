@@ -4,11 +4,12 @@ import time
 from pathlib import Path
 
 from core import APP_NAME
-from core.contracts import Analysis, Window
+from core.contracts import SEATS, Analysis, Window
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -18,12 +19,23 @@ from PyQt5.QtWidgets import (
 )
 
 from .markers import Markers
-from .text import caption, dora_label, explanation, subtext, view_data, winds
+from .text import (
+    caption,
+    dora_label,
+    explanation,
+    journal_text,
+    round_text,
+    scores_text,
+    subtext,
+    tile_name,
+    view_data,
+    winds,
+)
 
 STYLE = """
 QWidget { background:#f5f7f5; color:#153a34; font:14px 'Microsoft YaHei UI' }
 QLabel {background:transparent}
-QLabel#brand { font:bold 23px 'Microsoft YaHei UI' }
+QLabel#brand { font:bold 22px 'Microsoft YaHei UI' }
 QLabel#small { font-size:13px; color:#54716b }
 QLabel#heading { font-weight:bold; font-size:14px; color:#183e37 }
 QLabel#rate {background:#e1efe9; color:#176555; padding:5px 10px; border-radius:10px; font-size:12px}
@@ -31,11 +43,19 @@ QFrame#state {background:#104f48; border-radius:14px}
 QFrame#state QLabel {color:#d8f2e7; font-size:13px}
 QFrame#state QLabel#title {font-size:20px; font-weight:bold; color:white}
 QFrame#state QLabel#engine {color:#9aebcf; font-size:13px}
+QLabel#history {color:#24685d; font-size:12px}
+QComboBox {background:white; border:1px solid #bacec7; border-radius:7px; padding:6px 12px; font-weight:bold; color:#105b50}
+QComboBox:focus, QComboBox:hover {border-color:#278573}
+QComboBox::drop-down {border:0; width:28px}
+QComboBox::down-arrow {image:url("CHEVRON"); width:14px; height:10px}
+QComboBox:disabled {background:#e9efeb; color:#55726d}
+QComboBox QAbstractItemView {background:white; selection-background-color:#d7eee6; selection-color:#103e37; padding:4px; outline:0}
 QFrame#last {background:#ffffff; border:1px solid #dbe6e1; border-radius:12px}
 QFrame#input {background:#fffaf1; border:1px solid #e6d8b9; border-radius:12px}
 QFrame#input[active="true"] {background:#ffefcc; border-color:#d19c3b}
 QFrame#input QLabel {color:#865318; font-size:13px}
 QFrame#input QCheckBox {background:transparent; color:#754311; font-weight:bold}
+QFrame#input QCheckBox::indicator:unchecked {width:13px; height:13px; border:1px solid #be995c; background:white; border-radius:3px}
 QFrame#input QLabel#key {background:#f4e4c4; padding:3px 8px; border-radius:5px; font-weight:bold}
 QLabel#lastTitle {font-size:15px; font-weight:bold}
 QCheckBox {spacing:7px; padding:3px 0}
@@ -47,8 +67,25 @@ QPushButton:focus, QCheckBox:focus {outline:1px solid #61bca7}
 """
 
 
+class WrappedLabel(QLabel):
+    """Keep a complete second line visible as the data changes on a fixed-size desktop."""
+
+    def fit(self):
+        if self.width() > 100:
+            self.setMinimumHeight(self.heightForWidth(self.width()))
+
+    def setText(self, text):
+        super().setText(text)
+        self.setToolTip(text)
+        self.fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+
 def label(text, role="small", wrap=False):
-    widget = QLabel(text)
+    widget = WrappedLabel(text) if wrap else QLabel(text)
     widget.setTextFormat(Qt.PlainText)
     widget.setObjectName(role)
     widget.setWordWrap(wrap)
@@ -58,18 +95,21 @@ def label(text, role="small", wrap=False):
 class Panel(QWidget):
     pauseChanged = pyqtSignal(bool)
     autoChanged = pyqtSignal(bool)
+    engineRequested = pyqtSignal(str)
     closing = pyqtSignal()
 
-    def __init__(self, engine_label: str):
+    def __init__(self, engine_label: str, *, engines=None, selected=None):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} · 雀魂提示")
         icon = QIcon(str(Path(__file__).with_name("icon.svg")))
         self.setWindowIcon(icon)
-        self.setStyleSheet(STYLE)
-        self.setMinimumWidth(440)
+        self.setStyleSheet(
+            STYLE.replace("CHEVRON", Path(__file__).with_name("chevron.svg").as_posix())
+        )
+        self.setMinimumWidth(494)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 22)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 17, 20, 18)
+        layout.setSpacing(9)
         header = QHBoxLayout()
         logo = label("")
         logo.setPixmap(icon.pixmap(36, 36))
@@ -80,6 +120,21 @@ class Panel(QWidget):
         header.addWidget(self.rate)
         layout.addLayout(header)
 
+        engine_row = QHBoxLayout()
+        engine_row.addWidget(label("决策引擎", "heading"))
+        self.engine = QComboBox()
+        self.engine.setObjectName("decisionEngine")
+        self.engine.setAccessibleName("决策引擎")
+        self.engine.setToolTip("切换后立即生效，记住本机选择。F8 状态保持不变。")
+        self.labels = engines or {"rules": engine_label}
+        for key, name in self.labels.items():
+            self.engine.addItem(name, key)
+        self.current_key = selected or next(iter(self.labels))
+        self.engine.setCurrentIndex(self.engine.findData(self.current_key))
+        self.engine.activated[int].connect(self._switch)
+        engine_row.addWidget(self.engine, 1)
+        layout.addLayout(engine_row)
+
         card = QFrame()
         card.setObjectName("state")
         box = QVBoxLayout(card)
@@ -87,10 +142,30 @@ class Panel(QWidget):
         box.setSpacing(6)
         self.title = label("等待雀魂回到前台", "title", True)
         self.note = label("切回 Steam 版雀魂的四人牌桌即可。", wrap=True)
-        box.addWidget(label("决策引擎  /  " + engine_label, "engine"))
+        self.origin = label("当前引擎  ·  " + engine_label, "engine", True)
+        box.addWidget(self.origin)
         box.addWidget(self.title)
         box.addWidget(self.note)
         layout.addWidget(card)
+
+        board = QFrame()
+        board.setObjectName("last")
+        readings = QVBoxLayout(board)
+        readings.setContentsMargins(15, 9, 15, 10)
+        readings.setSpacing(5)
+        row = QHBoxLayout()
+        self.score_header = label("等待计分盘", "heading")
+        self.history = label("本局记录", "history")
+        row.addWidget(self.score_header)
+        row.addStretch()
+        row.addWidget(self.history)
+        readings.addLayout(row)
+        self.scores = label("自家 —     下家 —     对家 —     上家 —")
+        readings.addWidget(self.scores)
+        self.forecast = label("", "history", True)
+        self.forecast.hide()
+        readings.addWidget(self.forecast)
+        layout.addWidget(board)
 
         self.controls = QFrame()
         self.controls.setObjectName("input")
@@ -114,9 +189,12 @@ class Panel(QWidget):
         self.last_action = ""
         self.last_action_at = 0
         self.chained = False
+        self.paused = False
+        self.loading_key = None
+        self.last_board = None
 
         options = QVBoxLayout()
-        options.setSpacing(4)
+        options.setSpacing(1)
         options.addWidget(label("牌桌提示", "heading"))
         self.info = QCheckBox("显示推荐理由和进张")
         self.safe = QCheckBox("对手立直时标出现物")
@@ -163,7 +241,93 @@ class Panel(QWidget):
         self.markers = Markers()
         self.adjustSize()
 
+    def _switch(self, index):
+        key = self.engine.itemData(index)
+        if key != self.current_key and key in self.labels:
+            self.loading(key)
+            self.engineRequested.emit(key)
+
+    def loading(self, key):
+        self.loading_key = key
+        self.engine.setEnabled(False)
+        self.engine.setCurrentIndex(self.engine.findData(key))
+        self.origin.setText("正在加载  ·  " + self.labels[key])
+        self.title.setText("正在切换引擎")
+        self.note.setText("准备完成后会从新画面重新判断，期间不会点击。")
+        self.forecast.hide()
+        self.last_action = ""
+        self.chained = False
+        self.clear()
+
+    def switched(self, key, error=""):
+        self.loading_key = None
+        if not error:
+            self.current_key = key
+            self.when.setText("上次提示")
+            self.recent.setText("等待新引擎的第一条建议")
+            self.why.setText("切回雀魂四人牌桌后继续。")
+        self.engine.setCurrentIndex(self.engine.findData(self.current_key))
+        self.engine.setEnabled(True)
+        name = self.labels[self.current_key]
+        self.origin.setText("当前引擎  ·  " + name)
+        if error:
+            self.title.setText("切换失败，继续使用" + name)
+            self.note.setText(error)
+            self.engine.setToolTip(error)
+        else:
+            self.engine.setToolTip("切换后立即生效，记住本机选择。F8 状态保持不变。")
+            self.status(
+                "已暂停" if self.paused else "等待雀魂回到前台",
+                "点击继续提示后重新识别。" if self.paused else "切回四人牌桌后读取新画面。",
+            )
+
+    def _stale(self):
+        if self.forecast.text().startswith("可能待牌"):
+            full = self.forecast.toolTip()
+            self.forecast.setText(self.forecast.text().replace("可能待牌", "上次预测", 1))
+            self.forecast.setToolTip(full)
+        if self.last_board:
+            self.score_header.setText("上次  " + round_text(self.last_board))
+        if not self.loading_key:
+            self.origin.setText("当前引擎  ·  " + self.labels[self.current_key])
+
+    def _scoreboard(self, result):
+        b = result.observation.board
+        if b is None:
+            self._stale()
+            return
+        self.last_board = b
+        self.score_header.setText(round_text(b))
+        self.scores.setText(scores_text(b))
+        if b.history:
+            total = sum(e.kind == "discard" for e in b.history.events)
+            self.history.setText(("逐巡" if b.history.ordered else "分家") + f"记录 {total} 张")
+            self.history.setToolTip(journal_text(b))
+        else:
+            self.history.setText("牌河待核")
+            self.history.setToolTip("")
+        r = result.reply
+        name = r.get("strategy") or self.labels[self.current_key]
+        suffix = ("  ·  " + r["strategyNote"]) if r.get("strategyNote") else ""
+        self.origin.setText(("本帧决策  ·  " if r.get("ok") else "当前引擎  ·  ") + name + suffix)
+        predicted = r.get("predictions", {})
+        rows = [
+            (SEATS[int(i)], list(map(tile_name, row)))
+            for i, row in sorted(predicted.items())
+            if row
+        ]
+        notes = [
+            seat + " " + "、".join(row[:2]) + ("…" if len(row) > 2 else "") for seat, row in rows
+        ]
+        self.forecast.setText("可能待牌    " + "    ".join(notes))
+        full = [seat + "   " + "、".join(row) for seat, row in rows]
+        self.forecast.setToolTip(
+            "\n".join(full + ["模型估计，不能据此确定对手已听牌，未列出的牌也可能放铳。"])
+        )
+        self.forecast.setVisible(bool(notes))
+
     def _pause(self, paused):
+        self.paused = paused
         self.toggle.setText("继续提示" if paused else "暂停提示")
         self.pauseChanged.emit(paused)
 
@@ -211,10 +375,12 @@ class Panel(QWidget):
 
     def status(self, title: str, note: str):
         self.clear()
+        self._stale()
         self.title.setText(title)
         self.note.setText(note)
 
     def present(self, rect: Window, result: Analysis):
+        self._scoreboard(result)
         item = view_data(result)
         visible = self.active or time.monotonic() - self.stopped_at < 3
         if visible:
@@ -246,13 +412,19 @@ class Panel(QWidget):
             return
 
         self.title.setText(caption(item))
-        self.note.setText("   ".join(filter(None, [subtext(item), dora_label(item), winds(item)])))
+        self.note.setText(
+            "   ".join(filter(None, [subtext(item), dora_label(item)])) or "等待下一帧牌桌。"
+        )
         if item["action"] == "等待":
             if not visible and not self.idle.isChecked():
                 self.clear()
                 return
         else:
-            self.when.setText("上次提示    " + time.strftime("%H:%M:%S") + "    " + winds(item))
+            origin = item.get("strategy") or self.labels[self.current_key]
+            self.when.setText(
+                "上次提示   " + time.strftime("%H:%M:%S") + "   " + winds(item) + "   " + origin
+            )
+            self.when.setToolTip(item.get("strategyNote") or origin)
             self.recent.setText(caption(item))
             notes = [explanation(item), dora_label(item), item.get("issue")]
             self.why.setText("  ·  ".join(filter(None, notes)) or "已标出推荐操作。")

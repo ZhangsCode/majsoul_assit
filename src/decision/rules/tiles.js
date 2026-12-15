@@ -200,6 +200,20 @@ function risk(tile, river, seen, declared) {
   else notes.push((declared ? '对方已立直，' : '') + '无现物、筋或壁保护，两面听仍可能成立');
   return {level: blocked || oneChance.length || r === 1 || r === 9 ? 2 : 3, reason: notes.join('，')};
 }
+// A called discard is already counted in the meld. Use the journal only
+// for self-discard furiten, never for visible copy counts or click targets.
+function ownDiscards(state, river) {
+  const faces = new Set(river.map(base));
+  if (Array.isArray(state.history?.events)) {
+    for (const e of state.history.events) {
+      if (e.kind === 'discard' && e.seat === 0) {
+        const tiles = parse(e.tiles);
+        if (tiles.length === 1) faces.add(base(tiles[0]));
+      }
+    }
+  }
+  return faces;
+}
 function analyze(state, {allowKokushi = true} = {}) {
   check(state && typeof state === 'object', '请先录入牌局');
   function read(s, label) {
@@ -230,6 +244,7 @@ function analyze(state, {allowKokushi = true} = {}) {
   const seen = counts(visible);
   for (let red = 34; red <= 36; ++red) check(visible.filter(t => t === red).length <= 1, name(red) + '超过一张，请核对红色五与普通五');
   const discardSets = rivers.map(r => new Set(r.map(base)));
+  discardSets[0] = ownDiscards(state, rivers[0]);
   const dora = indicators.map(nextDora);
   const doraValue = t => dora.filter(dt => dt === base(t)).length + Number(t >= 34);
   const doraCount = hand.concat(calls[0]).reduce((sum, t) => sum + doraValue(t), 0);
@@ -266,4 +281,4 @@ function analyze(state, {allowKokushi = true} = {}) {
   rows.sort((a, b) => a.shanten - b.shanten || b.total - a.total || Number(a.furiten) - Number(b.furiten) || a.doraLoss - b.doraLoss || base(a.tile) - base(b.tile));
   return {shanten: current, rows, dora, doraCount};
 }
-module.exports = Object.freeze({parse, code, base, name, pack, counts, nextDora, shanten, analyze, TERMS});
+module.exports = Object.freeze({parse, code, base, name, pack, counts, nextDora, shanten, analyze, ownDiscards, TERMS});

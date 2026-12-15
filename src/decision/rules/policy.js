@@ -84,6 +84,7 @@ function recommendKan(input, hand, row, partial) {
 
 function reach(s, input, row, hand, threats) {
   if (row.shanten!==0 || row.furiten || !row.total || (s.left!=null && s.left<4) || s.lastTile ||
+      (s.points?.[0]!=null && s.points[0]<1000) ||
       input.melds.some((m,i)=>MJ.parse(m).length!==4 || !s.concealedKan?.[i])) return '';
   const keep=hand.slice();
   keep.splice(keep.lastIndexOf(row.tile),1);
@@ -111,7 +112,8 @@ function scoreTie(s,input,hand,rows,rank) {
   if (same.length<2) return '';
   const st={...input,round:s.round,seat:s.seat,concealedKan:s.concealedKan,rivers:[]};
   const closed=input.melds.every((m,i)=>MJ.parse(m).length===4 && s.concealedKan?.[i]);
-  const reachPossible=closed && !s.lastTile && (s.left==null || s.left>=4);
+  const reachPossible=closed && !s.lastTile && (s.left==null || s.left>=4) &&
+    (s.points?.[0]==null || s.points[0]>=1000);
   function points(row) {
     const keep=hand.slice();
     keep.splice(keep.lastIndexOf(row.tile),1);
@@ -170,6 +172,7 @@ function waiting(s, input, row, partial) {
 
 function advise(s) {
   if (!s || typeof s.hand !== 'string' || !s.hand) return fail('未读到手牌');
+  if (Number.isInteger(s.remaining)) s = {...s, left:s.remaining, lastTile:s.remaining===0};
   const hand = MJ.parse(s.hand), melds = s.melds ?? [];
   if (!Array.isArray(melds) || melds.length > 4) return fail('请核对副露');
   const size = hand.length + 3 * melds.length;
@@ -248,7 +251,7 @@ function advise(s) {
     partial = true;
     for (let i=0;i<4;i++) rivers[i] = rivers[i].filter(t => !invalid.has(MJ.base(t)));
   }
-  const input = {hand:s.hand, melds, rivers:rivers.map(MJ.pack), calls, riichi, dora};
+  const input = {hand:s.hand, melds, rivers:rivers.map(MJ.pack), calls, riichi, dora, history:s.history};
   let a;
   try { a = MJ.analyze(input); }
   catch {

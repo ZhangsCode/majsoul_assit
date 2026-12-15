@@ -10,6 +10,12 @@
 
 特征与模板见 [识别资源说明](src/recognition/SOURCE.md)，库文件列表见 [决策依赖说明](src/decision/vendor/majiang-core/SOURCE.md)。
 
+## 可选的 JianYangAI 策略与模型
+
+[MajsoulAI](https://github.com/747929791/MajsoulAI) 指向 Jianyang Tang 的 [MahjongAI](https://github.com/erreurt/MahjongAI)。本项目的[独立适配器](src/decision/jianyang) 使用 [747929791/MahjongAI 的固定提交](https://github.com/747929791/MahjongAI/tree/55cd73ba909ecc869ebd940ea0a8441d81cda55c)。该策略仓库未标明独立开源许可证，不能据前端项目的 MIT 许可推断策略与权重的授权范围。
+
+本仓库与发行包只提供自行编写的适配器、安装工具和[摘要清单](src/decision/jianyang/manifest.json)。运行[可选安装工具](src/tools/install_jianyang.py) 时，使用者从上游获取 8 个 Python 模块和 228 个分类器，或从指定本地目录导入。保留上游模块中的版权信息，原文件和转换后参数由原权利人享有相应权利。请自行核对适用条款和所需授权，分发时不要把本地安装目录加入项目包。
+
 ## 运行依赖
 
 Windows 发行包包含项目源码和可从 [C# 源码](src/recognition/ocr/LocalOcr.cs) 编译的本地 OCR 小程序。Python、Node.js、Qt、各 Python 依赖及 Windows 中文 OCR 均由使用者另行安装。具体库见 [requirements.txt](src/requirements.txt)。

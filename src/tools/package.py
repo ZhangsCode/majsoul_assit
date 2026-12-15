@@ -16,6 +16,7 @@ DOCS = (
     "开发文档.md",
     "使用说明.md",
     "启动雀魂置顶提示.cmd",
+    "安装JianYangAI.cmd",
     "界面预览.png",
     "LICENSE",
     "THIRD_PARTY.md",
@@ -32,6 +33,8 @@ DOCS = (
     "docs/nine-terminals.png",
     "docs/action-rows.png",
     "docs/engine.png",
+    "docs/readings.png",
+    "docs/kan-comparison.png",
     "docs/sequence.png",
 )
 MODS = {
@@ -60,6 +63,8 @@ def validation_files():
             "data.py",
             "features.py",
             "replay.py",
+            "readings.py",
+            "jianyang.py",
             "sequences.py",
             "inspect_frame.py",
             "verify.py",

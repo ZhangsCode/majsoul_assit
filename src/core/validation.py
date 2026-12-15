@@ -45,6 +45,59 @@ def validate_observation(obs: Observation, width: int, height: int) -> None:
     require(all(len(unpack(r)) <= 24 for r in board.rivers))
     require(all(len(unpack(m)) <= 16 for m in board.calls))
     require(len(unpack(board.dora)) <= 5)
+    for value, lo, hi in (
+        (board.hand_number, 1, 4),
+        (board.remaining, 0, 70),
+        (board.riichi_sticks, 0, 99),
+        (board.honba, 0, 99),
+    ):
+        require(value is None or (type(value) is int and lo <= value <= hi))
+    require(board.east_only is None or type(board.east_only) is bool)
+    if board.points is not None:
+        require(len(board.points) == 4)
+        require(all(type(x) is int and 0 <= x <= 100000 and x % 100 == 0 for x in board.points))
+        gap = 100000 - sum(board.points)
+        require(gap >= 0 and gap % 1000 == 0)
+        require(board.riichi_sticks is None or gap == board.riichi_sticks * 1000)
+    if board.call_groups:
+        require(len(board.call_groups) == 4 and board.call_groups[0] == board.melds)
+        for i, groups in enumerate(board.call_groups):
+            require(len(groups) <= 4 and all(len(unpack(g)) in (3, 4) for g in groups))
+            require(unpack("".join(groups)) == unpack(board.calls[i]))
+    if board.riichi_at:
+        require(len(board.riichi_at) == 4)
+        for i, index in enumerate(board.riichi_at):
+            require(
+                index is None
+                or (
+                    board.riichi[i]
+                    and type(index) is int
+                    and 0 <= index < len(unpack(board.rivers[i]))
+                )
+            )
+    if board.history is not None:
+        require(len(board.history.events) <= 192 and type(board.history.ordered) is bool)
+        last_step = 0
+        for event in board.history.events:
+            require(type(event.step) is int and event.step >= max(1, last_step))
+            last_step = event.step
+            require(type(event.seat) is int and 0 <= event.seat < 4)
+            require(event.kind in ("draw", "discard", "call", "kan"))
+            require(
+                len(unpack(event.tiles)) in ((3, 4) if event.kind in ("call", "kan") else (1,))
+            )
+            require(type(event.riichi) is bool and (not event.riichi or event.kind == "discard"))
+            require(
+                (event.source is None and event.taken is None)
+                or (
+                    event.kind == "call"
+                    and type(event.source) is int
+                    and event.source in range(4)
+                    and event.source != event.seat
+                    and event.taken in unpack(event.tiles)
+                )
+            )
+            require(event.kind != "draw" or event.seat == 0)
     require(set(board.actions) == set(obs.layout.marks) and set(board.actions) <= set(ACTIONS))
     for issue in board.warnings:
         require(issue.kind in {"river", "meld", "dora", "count", "hand", "redKan"})
@@ -145,6 +198,12 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         require(("杠" if action in ("暗杠", "加杠") else action) in buttons)
     if action == "立直":
         require(all(board.concealed_kan))
+        require(board.remaining is None or board.remaining >= 4)
+        require(board.points is None or board.points[0] >= 1000)
+    if action in CALLS | {"加杠", "暗杠"}:
+        require(board.remaining is None or board.remaining > 0)
+    if action in ("杠", "加杠", "暗杠"):
+        require(len(unpack(board.dora)) < 5)
     if action == "流局":
         require("立直" not in buttons and not reply.get("tile") and reply.get("index") is None)
     indices = reply.get("indices")
@@ -165,14 +224,17 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         require(len({_base(hand[i]) for i in indices}) == 1)
     if action == "加杠":
         require(
-            any([_base(t) for t in unpack(m)] == [_base(hand[indices[0]])] * 3 for m in board.melds)
+            any(
+                [_base(t) for t in unpack(m)] == [_base(hand[indices[0]])] * 3 for m in board.melds
+            )
         )
     if action in CALLS:
         _call(board, action, indices, hand, reply)
         for issue in board.warnings:
             if issue.kind == "river" and issue.seat == board.last.seat:
                 require(
-                    issue.indices and len(unpack(board.rivers[issue.seat])) - 1 not in issue.indices
+                    issue.indices
+                    and len(unpack(board.rivers[issue.seat])) - 1 not in issue.indices
                 )
     safe = reply.get("safeIndex")
     require(safe is None or (type(safe) is int and 0 <= safe < len(hand)))
@@ -206,9 +268,18 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         "doraReason",
         "kanReason",
         "yakuHint",
+        "strategy",
+        "strategyNote",
     ):
         if key in reply:
             result[key] = _text(reply[key])
+    if "predictions" in reply:
+        predictions = reply["predictions"]
+        require(isinstance(predictions, dict) and set(predictions) <= {"1", "2", "3"})
+        for tiles in predictions.values():
+            require(isinstance(tiles, list) and len(tiles) <= 7)
+            require(all(len(unpack(t)) == 1 for t in tiles))
+        result["predictions"] = predictions
     if result.get("tile"):
         require(len(unpack(result["tile"])) == 1)
     if "followTile" in result or "followName" in result:

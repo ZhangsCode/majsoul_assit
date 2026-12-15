@@ -45,6 +45,38 @@ class Issue:
 
 
 @dataclass(frozen=True, slots=True)
+class RoundEvent:
+    """Events sharing a step are simultaneous observations with unknown relative order."""
+
+    step: int
+    kind: str
+    seat: int
+    tiles: str
+    source: int | None = None
+    taken: str | None = None
+    riichi: bool = False
+
+    def to_wire(self):
+        data = {"step": self.step, "kind": self.kind, "seat": self.seat, "tiles": self.tiles}
+        if self.kind == "discard":
+            data.update(riichi=self.riichi, tsumogiri=None)
+        if self.kind == "call":
+            data.update(source=self.source, taken=self.taken)
+        return data
+
+
+@dataclass(frozen=True, slots=True)
+class RoundLog:
+    """In-memory history. ordered concerns discards, not missed draws or hand changes."""
+
+    events: tuple[RoundEvent, ...] = ()
+    ordered: bool = False
+
+    def to_wire(self):
+        return {"ordered": self.ordered, "events": [e.to_wire() for e in self.events]}
+
+
+@dataclass(frozen=True, slots=True)
 class Board:
     """Snapshot of visible game information. No pixels or screen coordinates."""
 
@@ -60,10 +92,29 @@ class Board:
     actions: tuple[str, ...] = ()
     last: Discard | None = None
     warnings: tuple[Issue, ...] = ()
+    hand_number: int | None = None
+    remaining: int | None = None
+    points: tuple[int, ...] | None = None
+    riichi_sticks: int | None = None
+    honba: int | None = None
+    east_only: bool | None = None
+    call_groups: tuple[tuple[str, ...], ...] = ()
+    riichi_at: tuple[int | None, ...] = ()
+    history: RoundLog | None = None
 
     @property
     def size(self) -> int:
         return len(unpack(self.hand)) + 3 * len(self.melds)
+
+    @property
+    def wall_gap(self) -> int | None:
+        """0 after a discard, 1 with a draw outstanding, unknown without grouped calls."""
+        if self.remaining is None or (not self.call_groups and any(self.calls[1:])):
+            return None
+        # Chi/pon remove a discard and give the caller a turn without
+        # drawing. Each kan consumes one additional live-wall tile.
+        kans = sum(len(unpack(g)) == 4 for row in (self.call_groups or (self.melds,)) for g in row)
+        return 70 - self.remaining - sum(len(unpack(r)) for r in self.rivers) - kans
 
     def to_wire(self) -> dict[str, Any]:
         # Explicit allowlist. New recognition metadata is private by default.
@@ -80,6 +131,15 @@ class Board:
             "actions": list(self.actions),
             "last": {"seat": self.last.seat, "tile": self.last.tile} if self.last else None,
             "warnings": [issue.to_wire() for issue in self.warnings],
+            "handNumber": self.hand_number,
+            "remaining": self.remaining,
+            "points": list(self.points) if self.points is not None else None,
+            "riichiSticks": self.riichi_sticks,
+            "honba": self.honba,
+            "eastOnly": self.east_only,
+            "callGroups": [list(groups) for groups in self.call_groups],
+            "riichiAt": list(self.riichi_at),
+            "history": self.history.to_wire() if self.history is not None else None,
         }
 
 
@@ -178,4 +238,6 @@ class Controller(Protocol):
     def arm(self) -> None: ...
     def stop(self, reason: str = ...) -> None: ...
     def review(self, rect: Window | None) -> None: ...
-    def process(self, rect: Window, result: Analysis, stamp: float, frame: ndarray) -> Analysis: ...
+    def process(
+        self, rect: Window, result: Analysis, stamp: float, frame: ndarray
+    ) -> Analysis: ...

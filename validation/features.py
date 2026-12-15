@@ -1,9 +1,10 @@
-"""Re-derive the three shipped sets of reference arrays without changing them."""
+"""Re-derive the shipped sets of reference arrays without changing them."""
 
 import cv2
 import numpy as np
 
-from data import DATA, frame
+from data import CASES, DATA, frame, resize
+from recognition import scoreboard as digits
 from recognition.table import _boxes, _hand_boxes
 from recognition.winds import CORNERS
 from tools.build_win_features import descriptors
@@ -71,8 +72,63 @@ def winds():
     )
 
 
+def numbers():
+    """Build small digit prototypes, never save a full scoreboard or account information."""
+    samples = {key: [] for key in ("score", "wall", "number", "stick")}
+
+    def add(group, cells, value):
+        if len(cells) != len(value):
+            return
+        for cell, digit in zip(cells, value):
+            feature = digits.glyph(cell)
+            if feature is not None:
+                samples[group].append((int(digit), feature))
+
+    for name, case in CASES.items():
+        if "crop" in case:
+            continue
+        ref = case["board"]
+        full = frame(name)
+        for width in (1920, 1280, 960, 800):
+            image = resize(full, width)
+            _, scale, top = _hand_boxes(image, _boxes(image))
+            _, _, aligned = digits.register_board(image, scale, top)
+            gold, cyan = digits.masks(aligned)
+            for i, value in enumerate(ref["points"]):
+                add("score", digits.score_cells(gold, i), str(value))
+            index, wall = digits.centre_cells(cyan)
+            add("number", [index], str(ref["handNumber"]))
+            add("wall", wall, str(ref["remaining"]).zfill(2))
+            strip = digits.counter_strip(image, scale, top)
+            for i, key in enumerate(("riichiSticks", "honba")):
+                add("stick", digits.counter_cells(strip, i), str(ref[key]))
+    # Both positions have the same brush digits. Include the remaining round
+    # numerals and slanted synthetic numerals for the less frequent counts.
+    samples["stick"].extend(pair for pair in samples["number"] if pair[0] >= 2)
+    for digit in range(2, 10):
+        for font in (cv2.FONT_HERSHEY_SIMPLEX, cv2.FONT_HERSHEY_DUPLEX):
+            tile = np.zeros((40, 45), np.uint8)
+            cv2.putText(tile, str(digit), (5, 33), font, 1.2, 255, 4, cv2.LINE_AA)
+            tile = cv2.warpAffine(tile, np.float32([[1, -0.24, 9], [0, 1, 0]]), (45, 40))
+            add("stick", [tile], str(digit))
+    out = {}
+    for name, pairs in samples.items():
+        labels, refs = zip(*pairs)
+        out[name] = np.stack(refs)
+        out[name + "_labels"] = np.uint8(labels)
+    image = frame("chi")
+    _, scale, top = _hand_boxes(image, _boxes(image))
+    out["east"] = digits.room_mask(image, scale, top)[9:42, 168:258]
+    return out
+
+
 def check_features():
-    expected = {"action": buttons(), "wind": winds(), "win": descriptors(DATA / "reference")}
+    expected = {
+        "action": buttons(),
+        "wind": winds(),
+        "win": descriptors(DATA / "reference"),
+        "number": numbers(),
+    }
     for name, arrays in expected.items():
         file = DATA.parent / "src" / "recognition" / (name + "_features.npz")
         with np.load(file, allow_pickle=False) as supplied:
@@ -80,7 +136,9 @@ def check_features():
                 raise ValueError(file)
             for key, array in arrays.items():
                 if array.dtype.kind == "f":
-                    np.testing.assert_allclose(supplied[key], array, atol=1e-6, rtol=0, err_msg=key)
+                    np.testing.assert_allclose(
+                        supplied[key], array, atol=1e-6, rtol=0, err_msg=key
+                    )
                 else:
                     np.testing.assert_array_equal(supplied[key], array, err_msg=key)
-    print("OK   action, wind and win features rebuilt in memory", flush=True)
+    print("OK   action, wind, win and number features rebuilt in memory", flush=True)

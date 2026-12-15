@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from dataclasses import replace
 
 from core.contracts import Board, Discard
 from core.validation import normalize_reply
@@ -25,6 +26,21 @@ SAMPLES = {
         actions=("碰", "过"),
         last=Discard(2, "2m"),
     ),
+}
+
+# Include the public scoreboard fields so optional models can exercise their
+# own strategy here. These are synthetic four-player positions.
+SAMPLES = {
+    name: replace(
+        board,
+        hand_number=1,
+        remaining=58 if board.melds else 69,
+        points=(25000,) * 4,
+        riichi_sticks=0,
+        honba=0,
+        east_only=True,
+    )
+    for name, board in SAMPLES.items()
 }
 
 

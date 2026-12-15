@@ -145,7 +145,9 @@ class TestPipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_reply(replace(board, last=Discard(1, "4m")), answer)
         with self.assertRaises(ValueError):
-            normalize_reply(replace(board, hand="235567m444p234s1m"), dict(answer, followTile="1m"))
+            normalize_reply(
+                replace(board, hand="235567m444p234s1m"), dict(answer, followTile="1m")
+            )
 
     def test_safe_marker_requires_all_threats(self):
         board = replace(self.board, riichi=(False, True, True, False), rivers=("", "1m", "1m", ""))
@@ -159,12 +161,16 @@ class TestPipeline(unittest.TestCase):
                 normalize_reply(changed, answer)
 
     def test_literal_unknown_winds_and_visibility(self):
-        self.reader.observation = observation(replace(self.board, seat=None, round=None))
+        self.reader.observation = observation(
+            replace(self.board, seat=None, round=None, hand_number=None, remaining=None)
+        )
         item = view_data(self.process())
         self.assertEqual(winds(item), "？场  ·  自风？")
         self.assertEqual(item["issue"], "风位待核")
         self.assertIsNone(self.engine.inputs[0].to_wire()["seat"])
         self.assertNotIn("image", self.engine.inputs[0].to_wire())
+        self.reader.observation = observation(replace(self.board, seat=None, round=None))
+        self.assertEqual(winds(view_data(self.process())), "？一局  ·  自风？  ·  余 69")
 
     def test_invalid_board_is_not_forwarded(self):
         for board in [

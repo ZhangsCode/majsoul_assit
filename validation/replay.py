@@ -77,6 +77,11 @@ def check_grid():
 
     total = 0
     for name in (
+        "chi",
+        "decline-kan",
+        "riichi",
+        "pass-2m",
+        "north-dora",
         "right-added-kan",
         "right-chi",
         "dim-4p",
@@ -85,13 +90,15 @@ def check_grid():
         "nine-terminals",
     ):
         case = CASES[name]["board"]
+        reference = recognize_frame(frame(name))
         for width in (2560, 1920, 1600, 1440, 1366, 1280, 1100, 960, 854, 800):
             image = resize(frame(name), width)
             data = recognize_frame(image)
-            check_values({key: case[key] for key in ("hand", "dora", "calls")}, data, (name, width))
-            for seat, calls in enumerate(case["calls"]):
+            keys = ("hand", "dora", "calls", "rivers", "warnings")
+            check_values({key: case.get(key, reference[key]) for key in keys}, data, (name, width))
+            for seat, calls in enumerate(data["calls"]):
                 assert len(data["meld_boxes"][seat]) == len(unpack(calls)), (name, width, seat)
-            if case["last"]:
+            if case["last"] and name not in ("chi", "north-dora", "pass-2m"):
                 assert glow_evidence(image, data) == (case["last"], False), (name, width)
             if name == "right-east":
                 assert data["rivers"] == case["rivers"], (name, width, data["rivers"])
@@ -102,10 +109,9 @@ def check_grid():
                     data,
                 )
             total += 1
-    print(
-        f"OK   {total} hand, meld and indicator scale checks including faint and bright rims",
-        flush=True,
-    )
+    extra = recognize_frame(resize(frame("decline-kan"), 948))
+    assert extra["rivers"] == recognize_frame(frame("decline-kan"))["rivers"]
+    print(f"OK   {total} hand, river, meld and indicator scale checks plus 948px crop", flush=True)
 
 
 def check_values(expected, actual, context):
@@ -132,7 +138,9 @@ def check_source(pipe, run):
     other = image.copy()
     face = tile("8m")[16:125, 3:77].copy()
     face[:19, 57:] = 222
-    other[226:265, 960:1008] = cv2.resize(np.rot90(face, 2), (48, 39), interpolation=cv2.INTER_AREA)
+    other[226:265, 960:1008] = cv2.resize(
+        np.rot90(face, 2), (48, 39), interpolation=cv2.INTER_AREA
+    )
     for pic, word in [(remove_glow(image), "谁"), (other, "对家")]:
         pipe.reset()
         _, result = run(pic)

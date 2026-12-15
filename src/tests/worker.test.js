@@ -39,6 +39,14 @@ const cases=[
   [{...waiting,actions:['立直']},a=>msg(a,/等待摸牌/)],
   [{...waiting,actions:['荣和','过']},a=>assert.equal(a.action,'荣和')],
   [{...waiting,rivers:['1z']},a=>assert.match(a.reason,/振听/)],
+  [{...waiting,calls:['','111z','',''],history:{ordered:true,events:[
+    {step:1,kind:'discard',seat:0,tiles:'1z',tsumogiri:null},
+    {step:2,kind:'call',seat:1,tiles:'111z',source:0,taken:'1z'}
+  ]}},a=>{assert.equal(a.total,0);assert.equal(a.partial,false);}],
+  [{...tenpai,calls:['','123m','',''],history:{ordered:true,events:[
+    {step:1,kind:'discard',seat:0,tiles:'3m',tsumogiri:null},
+    {step:2,kind:'call',seat:1,tiles:'123m',source:0,taken:'3m'}
+  ]}},a=>{assert.equal(a.action,'打');assert.equal(a.total,6);assert.match(a.reason,/振听/);}],
   [{...waiting,rivers:['','111z']},a=>{assert.equal(a.total,0);assert.match(a.reason,/空听/);}],
   [{...waiting,rivers:['','1111z']},a=>{assert.equal(a.partial,true);assert.equal(a.total,3);}],
   [{...waiting,rivers:['','11z'],warnings:[{kind:'river',seat:1,indices:[0]}]},a=>{assert.equal(a.partial,true);assert.equal(a.total,2);}],
@@ -70,6 +78,8 @@ const cases=[
   [{hand:'112233456m34p99s1m'},a=>assert.equal(a.index,13)],
   [tenpai,a=>{assert.equal(a.action,'立直');assert.equal(a.index,13)}],
   [{...tenpai,left:3},a=>assert.equal(a.action,'打')],
+  [{...tenpai,remaining:3},a=>assert.equal(a.action,'打')],
+  [{...tenpai,points:[900,49100,25000,25000]},a=>assert.equal(a.action,'打')],
   [{...tenpai,rivers:['3m']},a=>assert.equal(a.action,'打')],
   [{...tenpai,hand:'19m19s19p1234567z5p'},a=>assert.equal(a.action,'打')],
   [{hand:'1111z234678m67p99s',actions:['杠']},a=>{assert.equal(a.action,'暗杠');assert.deepEqual(a.indices,[0,1,2,3]);}],
@@ -84,7 +94,7 @@ const cases=[
     {hand:'66z123m345s78p339m',actions:['吃','过'],last:{seat:3,tile:'6p'},dora:'5z',rivers:['','','','6p']},
     {hand:'66z123m345s78p339m',actions:['碰','过'],last:null,dora:'5z'}
   ]) cases.push([s,a=>{
-    const {doraCount,doraNames,...rest}=a;
+    const {doraCount,doraNames,strategy,...rest}=a;
     assert.deepEqual(rest,calls(s));
     if (a.ok) {assert.equal(doraCount,2);assert.deepEqual(doraNames,['发']);}
   }]);
@@ -104,6 +114,7 @@ for(let i=0;i<results.length;i++){
   try{
     cases[i][1](row);
     if(row.ok){
+      assert.equal(row.strategy,'日麻规则');
       assert.ok(row.reason.length<=14);
       assert.ok(row.action);
       if(row.action==='暗杠'||row.action==='加杠')assert.equal(row.declinedKan,undefined);

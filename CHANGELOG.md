@@ -1,5 +1,13 @@
 # 更新记录
 
+## [0.5.0](https://github.com/ZhangsCode/majsoul_assit/releases/tag/v0.5.0)　2026-12-15
+
+- 新增[计分盘与棒数识别](docs/readings.png)。读取局号、余牌、四家点数、立直供托和本场，交叉核对点数。遮挡或支付动画期间保留未知值。
+- 新增本局记牌，记录可确认的弃牌、摸牌、鸣牌和杠。区分逐巡顺序与仅知各家顺序的情况，摸切标记保留为空。改进小窗口下粘连副露、万字牌笔画和侧家牌河的识别。
+- 面板可直接选择日麻规则、Kobalab 牌效、JianYangAI，记住本机选择。切换时保留 F8 状态，清除旧建议，加载失败保留原引擎。新增对手可能待牌及[同局策略对比](docs/kan-comparison.png)。
+- 提供 [JianYangAI 本地安装入口](安装JianYangAI.cmd)。上游策略和模型单独安装。启动时校验摘要，使用 NumPy 推理和本地规则复核，面板显示本帧来源和原因。
+- JSON Lines v1 增加可选局况、历史、预测和预热请求。已有适配器可继续使用普通请求。详见[开发指南](开发文档.md)和[验证说明](validation/README.md)。
+
 ## [0.4.0](https://github.com/ZhangsCode/majsoul_assit/releases/tag/v0.4.0)　2026-12-15
 
 - 识别四人桌首巡的[九种九牌](docs/nine-terminals.png)。比较普通型、七对子、国士无双，显示建议流局的原因，或标出跳过后应舍的牌。默认继续条件为最佳牌形在 2 向听以内且还有进张。该策略没有估算顺位或连庄价值。

@@ -8,9 +8,13 @@
 
 ![实拍回放。上家打四万时，金色箭头指向吃牌按钮和手里的二万、三万，建议吃后打七索](吃牌提示示例.png)
 
-上图取自 [一张真实牌桌截图](validation/frames/chi.png)。上家打出四万，手里有二、三、五、五、六、七万，可以组成多种顺子。引擎建议用二万、三万吃，随后打七索。这样可以留下五五六七万、四筒刻子和二三四索，听五万、八万，两种牌共 6 张未见。下面用这一帧说明四个模块如何协作。
+上图取自 [一张真实牌桌截图](validation/frames/chi.png)。上家打出四万，手里有二、三、五、五、六、七万，可以组成多种顺子。默认日麻规则建议用二万、三万吃，随后打七索。这样可以留下五五六七万、四筒刻子和二三四索，听五万、八万，两种牌共 6 张未见。下面用这一帧说明四个模块如何协作。
 
 > **默认仅提示。按 F8 开启自动打牌，再按 F8 关闭。** 开启后会移动真实鼠标。切出游戏只暂停输入，回到牌桌后自动继续。当前主要适配 Windows 上 Steam 版中文四人桌。画面识别和自动操作可能违反平台规则，请仅在允许的环境中使用。
+
+**v0.5.0** 在助手面板的「决策引擎」里切换日麻规则、Kobalab 牌效或 [JianYangAI](#安装和使用-jianyangai)。计分盘显示当前局号、风位、余牌、四家点数、供托和本场。把鼠标停在「逐巡记录」或「分家记录」上，可以核对本局已经看见的弃牌。
+
+![选择 JianYangAI 后的实拍回放。东四局余十三张，上家打四筒，面板显示建议跳过和三家的候选待牌](界面预览.png)
 
 ## 软件架构
 
@@ -25,7 +29,7 @@
 | 提示 | `Presenter` · [Panel](src/presentation/panel.py) 和 [Markers](src/presentation/markers.py) | 窗口区域和 `Analysis` → 面板、箭头 | 切出或结果过期时清除旧标记 |
 | 控制 | `Controller` · [Autoplay](src/desktop/autoplay.py) | 已校验的建议、位置和新画面 → 逐步操作 | 明确启用，支持急停，先核对上一步是否生效 |
 
-一次识别会生成两份用途不同的数据。`Board` 记录手牌、牌河、风位、指示牌等可见牌局，`Layout` 保存本帧的牌框、按钮位置、可选状态和组合菜单。发送给外部引擎的请求中只含 `Board` 的协议字段。引擎不能用回复中的坐标指定鼠标落点。
+一次识别会生成两份用途不同的数据。`Board` 记录手牌、牌河、计分盘、指示牌和本局可确认的事件，`Layout` 保存本帧的牌框、按钮位置、可选状态和组合菜单。发送给外部引擎的请求中只含 `Board` 的协议字段。引擎不能用回复中的坐标指定鼠标落点。
 
 更换引擎只需配置本地程序和协议适配器。更换识别、提示或控制的实现，需要在 Python 入口重新组装对应对象。只需要推荐时可省略控制器，`Session` 的 `player` 参数默认为空。
 
@@ -35,10 +39,10 @@
 |---|---|
 | 操作系统 | Windows x64，建议把完整游戏窗口放在同一台显示器内 |
 | Python | 3.10 及以上，推荐 3.12。依赖见 [requirements.txt](src/requirements.txt) |
-| Node.js | 22 及以上。两个内置策略均由本地 Node.js 子进程运行 |
+| Node.js | 22 及以上。用于规则、Kobalab 牌效和建议复核。JianYangAI 在本地 Python 子进程中推理 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.4.0 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.4.0-windows.zip` 核对校验文件中的摘要。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.5.0 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.5.0-windows.zip` 核对校验文件中的摘要。
 
 完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 
@@ -74,9 +78,22 @@ node --version
 |---|---|---|
 | 手牌和副露 | [轮廓与模板匹配](src/recognition/tiles.py) 区分 34 种普通牌和 3 种赤五。[副露识别](src/recognition/melds.py) 处理横牌、暗杠牌背和加杠叠牌 | 暗手张数加三倍副露组数应为 13 或 14。自家副露不可靠时暂停决策 |
 | 场风与自风 | [计分盘识别](src/recognition/winds.py) 先定位「局」字，再结合庄家标记与四角字形判断 | 每帧重新读取。风位未知时显示问号，控制模块等待 |
+| 局号、余牌和点数 | [计分盘数字](src/recognition/scoreboard.py) 分别识别中央青色数字和四周金色数字 | 复核立直所需的 1,000 点和至少 4 张余牌。JianYangAI 还会使用牌局阶段和顺位 |
+| 供托、本场 | 先找两根棒，再读各自乘号后的数字 | 每根红棒计 1,000 点。黑棒显示本场数，单独传给策略 |
+| 弃牌历史 | [逐帧记牌](src/recognition/history.py) 按本局的牌河变化记录新增弃牌、可确认的摸牌和鸣牌 | 被吃碰的牌保留原弃牌记录，进入副露后不再重复增加可见张数 |
 | 宝牌 | [左上角取样](src/recognition/table.py) 读取翻开的指示牌，由引擎换算实际宝牌 | 本例二索指示三索。西指示北，北指示东。赤五另计 |
 | 操作区 | [按钮网格](src/recognition/menu.py) 逐格测量两排按钮，[本地 OCR](src/recognition/actions.py) 补查独立按钮，[组合识别](src/recognition/choices.py) 读取第二层选牌 | 按钮位置和图像都通过复核后才点击。支持四人桌的九种九牌，不处理三人桌拔北 |
 | 来牌与来源 | [来牌跟踪](src/recognition/tracking.py) 优先检查亮框，必要时比较连续牌河变化 | 无法确认谁打了哪张牌时，暂停相关鸣牌建议 |
+
+### 一张截图能还原多少信息
+
+![三张不同实拍的中央计分盘、左上角供托和本场、两侧牌河的起点与末张](docs/readings.png)
+
+- [中央特写](validation/frames/wind-detail.png) 显示东二局，自风东，余 64 张。自家 27,500 点，下家 24,600 点，对家 24,600 点，上家 23,300 点。计分盘特写可单独验证读数，不能触发操作。
+- [左上角特写](validation/details/sticks-one.png) 显示 0 供托、1 本场。标准四人桌上，四家点数之和加上供托点数应为 100,000。立直支付动画尚未结束时，读数可能暂时对不上，此时点数留空。
+- [东四局](validation/frames/dim-4p.png) 剩 13 张。上家弃牌以一万开始，末张是亮框四筒。下家弃牌以一索开始。画面里共有 57 张弃牌，下家已吃四五六万、碰八万。单帧能还原每家自己的顺序，无法确定此前两次鸣牌发生在哪一巡。
+
+从开局开始观察时，程序会对照庄家、牌河张数和余牌变化。顺序明确就显示「逐巡记录」。漏帧或中途接入导致各家先后不确定时，显示「分家记录」。手部动画造成多张缺牌时，暂缓更新，等待下一张清晰画面。未判断摸切或手切，协议传 `tsumogiri: null`。记录只在本机内存中保存，换局时重建。
 
 ### 侧家和对家的牌怎样转正
 
@@ -154,6 +171,10 @@ node --version
 
 [暗杠案例](validation/frames/decline-kan.png) 中，杠后按可见牌估计会少一张进张，保留九筒还可参与顺子。当前规则未完整模拟岭上补摸与新宝牌对全桌的影响，这条建议只适用于图中局面。
 
+![同一帧九筒暗杠选择。日麻规则建议跳过后打二索，JianYangAI 建议暗杠九筒](docs/kan-comparison.png)
+
+选择 JianYangAI 后，这一帧建议**暗杠九筒**。默认规则选择**跳过，打二索**。本地复核显示两条路线都为 1 向听，分别有 8 张与 9 张未见进张。开杠路线按补摸前的牌形计算，不能直接用这一张之差判断整局收益。图中已清除原实拍上的旧提示，再按本次实际回复绘制。
+
 ### 立直时选哪一张
 
 ![立直打五万后，二三四万、二三四筒和二三四索可以组成三色同顺](立直提示示例.png)
@@ -187,30 +208,46 @@ node --version
 
 ![引擎接口。Board 转换为 state，选定的本地引擎返回 advice，宿主校验动作并保留坐标控制权](docs/engine.png)
 
-### 切换内置策略
+### 切换策略
 
-[engines.json](src/engines.json) 中的 `active` 决定默认配置。临时切换可使用 `--engine`，无需修改配置文件。退出已有助手实例后再启动桌面程序。
+面板顶部直接选择引擎，切换成功后将名称保存在本机 `local/engine.local.json`。切换时撤下旧提示并取消待执行动作，模型准备完成后重新读图。切换失败会保留原引擎并显示原因。F8 状态保持不变，重启时始终从仅提示模式开始。
+
+| 配置 | 负责的决策 |
+|---|---|
+| [rules](src/decision/rules/policy.js) | 日麻规则。新安装默认选择，覆盖舍牌、鸣牌、立直、和牌和九种九牌，核算向听、进张、打点及立直风险 |
+| [kobalab](src/decision/kobalab.js) | Kobalab 牌效。用 `@kobalab/majiang-core` 计算常规门清舍牌。遇到操作、特殊牌型、副露、防守或疑点时交给日麻规则 |
+| [jianyang](src/decision/jianyang/policy.py) | JianYangAI。使用本地多人策略和 228 个待牌分类器，选择舍牌、立直、吃、碰、杠或过。和牌、九种九牌、国士路线及必要字段不全的情况由规则处理，面板标明本帧来源 |
+
+[engines.json](src/engines.json) 的 `active` 用于没有本机偏好时的默认选择。命令行 `--engine` 仅覆盖本次启动。已有实例时请直接使用面板。离线回放可随时单独运行。
+
+### 安装和使用 JianYangAI
+
+[MajsoulAI](https://github.com/747929791/MajsoulAI) 所用的 [JianYangAI 策略分支](https://github.com/747929791/MahjongAI/tree/55cd73ba909ecc869ebd940ea0a8441d81cda55c) 可以在本机运行。这里保留本项目的识别、提示和控制，通过本地管道调用决策程序，无需在线 AI 服务、API 密钥或上游游戏客户端。
+
+1. 按上文准备 Python、Node.js 和依赖。阅读 [第三方来源与许可说明](THIRD_PARTY.md)。公开包提供适配器、校验清单与安装工具，上游策略文件和模型单独获取。
+2. 双击 [安装JianYangAI.cmd](安装JianYangAI.cmd)，或执行下面第一行。首次从 GitHub 下载约 806 MB，转换后的五组参数约 268 MB，保存在 `local/jianyang/`。如果网络中断，重新执行会复用已完成且校验通过的模型组。
+3. 用第二行离线复现上家打四筒的牌局。预期 `engine` 为 `jianyang`，`advice.strategy` 为 `JianYangAI`，`action` 为「过」。在助手面板选择 JianYangAI 即可使用。第三行可临时指定启动引擎。
 
 ```powershell
-& $py -B -E .\validation\inspect_frame.py riichi --engine kobalab
-& $py -B -E .\src\overlay.py --engine kobalab
+& $py -B -E .\src\tools\install_jianyang.py
+& $py -B -E .\validation\inspect_frame.py dim-4p --engine jianyang
+& $py -B -E .\src\overlay.py --engine jianyang
 ```
 
-| 配置 | 实现范围 |
-|---|---|
-| [rules](src/decision/rules/policy.js) | 默认日麻规则，覆盖舍牌、鸣牌、立直、和牌、计分和立直风险 |
-| [kobalab](src/decision/kobalab.js) | 使用 `@kobalab/majiang-core` 独立评估普通门清舍牌。遇到操作按钮、至少九种幺九、副露或立直威胁等情况时委托给 `rules`，确保跳过流局前后采用同一策略 |
+已有固定版本上游源码及模型时，可给安装命令加 `--source "D:\MahjongAI"`，直接从本地目录导入。安装以外的推理过程离线完成。
+
+**怎么读「可能待牌」**　模型根据可见弃牌、副露和立直状态列出候选。每家先显示至多两张，悬停查看完整列表。候选只表示模型排序靠前，不能证明对手听牌，列表外的牌也可能放铳。切出时面板以「上次预测」标示保留的读数。
 
 ### 用一手牌核对协议
 
 默认适配器通过标准输入输出传递 UTF-8 JSON Lines。每个请求和回复各占一行。以下请求来自开头的吃牌样本，回复保留了本例需要的字段。
 
 ```json
-{"version":1,"id":1,"state":{"hand":"235567m444p2347s","melds":[],"concealedKan":[],"round":"E","seat":"W","rivers":["4z","6z","4z1m","1s4m"],"calls":["","","",""],"riichi":[false,false,false,false],"dora":"2s","actions":["吃","过"],"last":{"seat":3,"tile":"4m"},"warnings":[]}}
+{"version":1,"id":1,"state":{"hand":"235567m444p2347s","melds":[],"concealedKan":[],"round":"E","seat":"W","rivers":["4z","6z","4z1m","1s4m"],"calls":["","","",""],"riichi":[false,false,false,false],"dora":"2s","actions":["吃","过"],"last":{"seat":3,"tile":"4m"},"warnings":[],"handNumber":2,"remaining":64,"points":[23700,25000,25000,26300],"riichiSticks":0,"honba":0,"eastOnly":true,"callGroups":[[],[],[],[]],"riichiAt":[null,null,null,null],"history":{"ordered":true,"events":[{"step":1,"kind":"discard","seat":2,"tiles":"4z","riichi":false,"tsumogiri":null},{"step":2,"kind":"discard","seat":3,"tiles":"1s","riichi":false,"tsumogiri":null},{"step":3,"kind":"discard","seat":0,"tiles":"4z","riichi":false,"tsumogiri":null},{"step":4,"kind":"discard","seat":1,"tiles":"6z","riichi":false,"tsumogiri":null},{"step":5,"kind":"discard","seat":2,"tiles":"1m","riichi":false,"tsumogiri":null},{"step":6,"kind":"discard","seat":3,"tiles":"4m","riichi":false,"tsumogiri":null}]}}}
 ```
 
 ```json
-{"version":1,"id":1,"advice":{"ok":true,"action":"吃","indices":[0,1],"followTile":"7s","name":"二三四万","reason":"鸣后有役可听牌","shanten":0,"kinds":2,"total":6}}
+{"version":1,"id":1,"advice":{"ok":true,"action":"吃","indices":[0,1],"followTile":"7s","name":"二三四万","reason":"鸣后有役可听牌","strategy":"日麻规则","shanten":0,"kinds":2,"total":6}}
 ```
 
 - `m p s z` 分别是万、筒、索、字牌，赤五写成 `0m / 0p / 0s`。`indices` 从零计数，必须对应原始手牌顺序。
@@ -218,16 +255,16 @@ node --version
 - `ok: false` 表示本帧无法给出建议。`action: "过"` 则会在存在跳过按钮时产生明确的跳过建议。两种结果会影响不同的控制行为。
 - [校验层](src/core/validation.py) 检查动作、牌码、来牌、索引和基本牌形。引擎仍须负责策略与完整规则判断。包括超时、错误处理和各动作必填字段在内的契约见 [开发指南](开发文档.md)。
 
-### 以 MajsoulAI 的决策后端为例
+### 接入其他策略
 
-[747929791/MajsoulAI](https://github.com/747929791/MajsoulAI) 的项目说明将决策后端连接到 JianYangAI。若要尝试该策略，接入范围可限定为本地决策端，保留 majsoul_assit 自己的画面识别、提示和控制。**当前版本没有内置 MajsoulAI 或 JianYangAI，也不能把整个上游程序直接填进引擎配置。**
+[本地 JianYangAI 适配器](src/decision/jianyang) 给出了完整实现，包括校验模型、还原可见局面、保留赤五索引，以及把鸣牌与后续舍牌交回桌面端。开发其他策略时可参考下面的步骤。
 
 1. 从 [最小适配器](src/examples/adapter.py) 开始，在 `decide(state)` 中把牌码、座次、风位、可选操作转换成目标后端接受的格式。
 2. 核对目标引擎是否依赖逐巡事件、分数、本场、供托等字段。截图快照可能跨过摸切或鸣牌，缺失必需信息时返回 `{"ok":false,"message":"缺少必要的牌局历史"}`。
 3. 把模型选出的动作映射回当前手牌的零起始索引。保留赤五与普通五的区别，吃碰时同时给出 `followTile`。
 4. 将适配器登记在 `engines.json` 的 `engines` 中。先用固定牌局和离线截图检查，再评估是否用于桌面提示。第三方程序以本机用户权限运行，接入前请核对源码、许可和数据去向。
 
-下面是可直接用于检查通信的示例配置。把 `example` 成员加入现有 `engines` 对象，保留两个内置配置和 `active`。示例只报告连接状态，接好策略后才会返回打牌建议。
+下面是可直接用于检查通信的示例配置。把 `example` 成员加入现有 `engines` 对象，保留现有配置和 `active`。示例只报告连接状态，接好策略后才会返回打牌建议。
 
 ```json
 {
@@ -254,13 +291,15 @@ node --version
 | 想验证什么 | 从哪里开始 |
 |---|---|
 | 策略、动作合法性、替换接口与急停 | [应用和引擎测试](src/tests) |
+| 计分盘、供托、本场和出牌顺序 | [读数回归](validation/readings.py)、[逐巡记牌测试](src/tests/test_history.py) |
+| 实际模型与策略切换 | [JianYangAI 专项测试](src/tests/test_jianyang.py)、[实拍对照](validation/jianyang.py)、[面板切换](src/tests/test_engine_menu.py) |
 | 真实牌桌的手牌、风位与推荐结果 | [13 张脱敏样本](validation/frames) 和 [预期结果](validation/cases.json) |
 | 国士向听、是否流局、多人响应和双排按钮 | [开局策略测试](src/tests/opening.test.js) 和 [操作复核](src/tests/test_opening.py) |
 | 手牌漏检、赤五反光和亮框干扰 | [网格与亮框正反例](src/tests/test_grid.py) |
 | 画面缩放、重绘后再识别及来牌超时 | [截图回放](validation/replay.py) |
 | 吃牌组合、立直、和牌及鼠标抬牌 | [多帧测试](validation/sequences.py) |
 
-完整截图回归覆盖 182 次识别与决策、60 次多尺寸牌框核对、456 帧多步回放和 216 次 Qt 模拟点击。另有 36 个遮挡或变暗的双排菜单用例和 2,186 组国士向听交叉核对。测试输入送到离屏组件，未向真实游戏发送测试点击。部分画面参与了特征提取，结果用于检查改动是否引入回退，不能换算成所有客户端的识别准确率。
+安装模型后，完整截图回归覆盖 206 次识别与决策、240 组计分盘与棒数检查、110 次多尺寸牌框核对及 948 像素专项检查、540 帧连续回放和 255 次 Qt 模拟点击。未安装模型时跳过可选推理测试。另有 36 个遮挡或变暗的双排菜单用例和 2,186 组国士向听交叉核对。测试输入送到离屏组件，未向真实游戏发送测试点击。部分画面参与了特征提取，结果用于检查改动是否引入回退，不能换算成所有客户端的识别准确率。
 
 **没有提示** 时，先核对游戏在前台、牌桌完整可见，再看面板中的状态。**有建议但没点击** 时，检查 F8 是否可用、按钮和手牌是否遮挡、风位是否明确。**更换引擎后没有结果** 时，优先用 `inspect_frame.py` 核对当前配置和返回的错误信息。更多情况见 [使用说明](使用说明.md) 和 [验证说明](validation/README.md)。
 

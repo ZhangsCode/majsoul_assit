@@ -166,6 +166,8 @@ class Timeline:
             tuple(data.get("calls", ())),
             data.get("round"),
             data.get("seat"),
+            data.get("handNumber"),
+            data.get("honba"),
             tuple(data.get("riichi", ())),
             data.get("dora"),
             actions,
@@ -210,6 +212,9 @@ class Timeline:
             tuple(data["melds"]),
             data.get("round"),
             data.get("seat"),
+            data.get("handNumber"),
+            data.get("honba"),
+            data.get("dora"),
         )
         elapsed = stamp - self.stamp
         self.stamp = stamp
