@@ -5,6 +5,8 @@ from statistics import median
 import cv2
 import numpy as np
 
+from .guards import tenpai
+
 
 def _red_ink(tile):
     # Subtract the paper tint. A hovered normal five may turn pink but
@@ -137,6 +139,75 @@ def _piece(before, current, box, slide=0, bright=False, limit=0.84, colors=None)
     return True
 
 
+def _wait_preview(old, new, step, low, scale):
+    """Recognize a compact wait preview only after a real lift into tenpai."""
+    if (
+        step.confirm
+        or step.move.before.actions
+        or not tenpai(step.move.rest, step.move.before.melds)
+    ):
+        return False
+    x, y, w, h = step.box
+    # A raised printed face must match the exact old column. A featureless
+    # tile cannot prove a lift this way, so require the normal pixel check.
+    face = old[y + h // 6 : y + 5 * h // 6, x + w // 7 : x + 6 * w // 7]
+    start = y + h // 6 - round(0.055 * scale)
+    strip = new[start : y + 5 * h // 6, x + w // 7 : x + 6 * w // 7]
+    if start < 0 or not face.size or np.std(face) < 8:
+        return False
+    _, score, _, (_, offset) = cv2.minMaxLoc(cv2.matchTemplate(strip, face, cv2.TM_CCOEFF_NORMED))
+    rise = y + h // 6 - start - offset
+    if score < 0.90 or not 0.20 * h < rise < 0.43 * h:
+        return False
+    # Look beyond the diff strip to see the whole miniature row. Reject
+    # full-size choices, bright text outside the row and unrelated changes.
+    center = new.shape[1] / 2
+    region = (
+        slice(round(low - 0.335 * scale), round(low - 0.18 * scale)),
+        slice(round(center - 0.40 * scale), round(center + 0.416 * scale)),
+    )
+    before, after = old[region], new[region]
+    delta = cv2.absdiff(before, after) > 42
+    bright = (after > 157) & delta
+    components = cv2.connectedComponentsWithStats(bright.astype(np.uint8))[2][1:]
+    mini = []
+    for u, v, a, b, area in components:
+        if (
+            0.025 * scale <= a < 0.059 * scale
+            and 0.042 * scale <= b < 0.084 * scale
+            and 1.18 < b / a < 1.93
+            and area > 0.42 * a * b
+        ):
+            mini.append((u, v, a, b))
+        elif area > 0.00075 * scale**2 or a > 0.074 * scale or b > 0.092 * scale:
+            return False
+    if not 1 <= len(mini) <= 6:
+        return False
+    mini.sort()
+    left, top, width, height = mini[0]
+    if any(
+        abs(v - top) > 0.009 * scale
+        or abs(a - width) > 0.009 * scale
+        or abs(b - height) > 0.010 * scale
+        for u, v, a, b in mini
+    ):
+        return False
+    if any(not width <= q[0] - p[0] <= 0.115 * scale for p, q in zip(mini, mini[1:])):
+        return False
+    u0, u1 = max(0, left - round(0.11 * scale)), mini[-1][0] + width + round(0.13 * scale)
+    if delta[:, :u0].sum() + delta[:, u1:].sum() > 0.00065 * scale**2:
+        return False
+    # Small paper faces have a dark backing on both sides. A lone digit,
+    # an action plaque, or a white obstruction cannot stand in for the tray.
+    pad = round(0.009 * scale)
+    for u, v, a, b in mini:
+        if u < pad or u + a + pad > after.shape[1]:
+            return False
+        if any(np.mean(after[v : v + b, k : k + pad] < 72) < 0.69 for k in (u - pad, u + a)):
+            return False
+    return np.mean(after[delta] < 72) > 0.42
+
+
 def matches(reference, current, layout, step, *, hover=False):
     """No screen coordinates or image data are retained after the dispatch."""
     if (
@@ -174,7 +245,9 @@ def matches(reference, current, layout, step, *, hover=False):
         a = slice(round(low - 0.293 * s), round(low - 0.206 * s))
         b = slice(round(0.5 * w - 0.365 * s), round(0.5 * w + 0.416 * s))
         diff = cv2.absdiff(old[a, b], new[a, b])
-        if not diff.size or np.mean(diff > 42) > 0.039:
+        if not diff.size:
+            return False
+        if np.mean(diff > 42) > 0.039 and not (hover and _wait_preview(old, new, step, low, s)):
             return False
     elif step.kind == "button":
         if not _piece(
@@ -207,7 +280,9 @@ def matches(reference, current, layout, step, *, hover=False):
                     return False
     elif step.kind == "choice":
         if not all(
-            _piece(old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current))
+            _piece(
+                old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current)
+            )
             for group in layout.choices
             for b in group.boxes
         ):

@@ -218,7 +218,7 @@ class TestAutoplay(TestCase):
 
     def test_repeated_rejected_aims_do_not_switch_mode(self):
         self.player.arm()
-        for _ in range(5):
+        for _ in range(2):
             self.live = self.pic
             self.one()
             self.one()
@@ -231,7 +231,41 @@ class TestAutoplay(TestCase):
         self.live = self.pic
         self.one()
         self.one()
+        self.assertFalse(self.player.busy)
+        self.assertIsNone(self.mouse.target)
+        self.now += 2.7
+        self.one()
+        self.one()
         self.assertTrue(self.player.busy)
+
+    def test_aim_waits_in_place_once_without_repositioning(self):
+        self.mouse.arrived = mock.Mock(side_effect=[False, True])
+        with mock.patch.object(self.mouse, "aim", wraps=self.mouse.aim) as aim:
+            self.begin()
+            self.player.timer.stop()
+            self.player._commit()
+            self.assertTrue(self.player.busy)
+            self.assertFalse(self.pad.events)
+            self.player.timer.stop()
+            self.player._commit()
+            self.assertEqual(self.pad.events, [("down", 581, 924), ("up", 581, 924)])
+            aim.assert_called_once()
+
+    def test_unsettled_pointer_does_not_submit_or_survive_stop(self):
+        for stop in (False, True):
+            with self.subTest(stop=stop):
+                self.mouse.arrived = mock.Mock(return_value=False)
+                self.begin()
+                self.player.timer.stop()
+                self.player._commit()
+                self.assertTrue(self.player.busy)
+                if stop:
+                    self.player.stop()
+                    self.mouse.arrived.return_value = True
+                self.player._commit()
+                self.assertFalse(self.player.busy or self.pad.events)
+                self.assertEqual(self.player.active, not stop)
+                self.player.stop()
 
     def test_stale_accepted_click_survives_switch_but_new_event_resumes(self):
         self.begin()
@@ -448,6 +482,17 @@ class TestWin32Boundary(TestCase):
         self.api.SetCursorPos.assert_called_once_with(self.xy)
         self.assertTrue(self.driver.click(self.rect, self.pt))
         self.assertEqual(self.flags, [(0, 2), (0, 4)])
+
+    def test_delayed_cursor_position_and_last_moment_movement(self):
+        self.api.GetCursorPos.return_value = (-1540, 412)
+        self.assertTrue(self.driver.aim(self.rect, self.pt))
+        self.assertFalse(self.driver.arrived(self.rect, self.pt))
+        self.api.GetCursorPos.return_value = self.xy
+        self.assertTrue(self.driver.arrived(self.rect, self.pt))
+        self.api.GetCursorPos.return_value = (-1500, 666)
+        self.assertFalse(self.driver.click(self.rect, self.pt))
+        self.api.SetCursorPos.assert_called_once_with(self.xy)
+        self.assertFalse(self.flags)
 
     def test_only_stationary_restored_cursor_away_from_hand(self):
         self.assertFalse(self.driver.clear_of_hand(self.rect))

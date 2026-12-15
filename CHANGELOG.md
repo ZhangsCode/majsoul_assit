@@ -1,5 +1,12 @@
 # 更新记录
 
+## [0.5.1](https://github.com/ZhangsCode/majsoul_assit/releases/tag/v0.5.1)　2026-12-15
+
+- 修复碰牌后反复抬牌和后续摸切卡住的问题。缩短手牌悬停，定位未就绪时原地再核对一次。抬牌动画期间允许等候，两帧确认选中后最多补点一次。
+- 区分听牌小窗、点击特效、倒计时和实际操作菜单。连续落点失败时拉开重试间隔，F8 开关状态保留。
+- 自家弃牌被鸣走后又摸到同名牌时，结合本局弃牌、副露和摸牌历史判断新回合。改进小窗口的对家副露分割与点数识别。
+- 新增[碰发实拍](validation/frames/pon-green.png)、[点击特效局部图](validation/details/click-effect.png)和[连续摸切回放](validation/README.md)。后续三巡与听牌窗为合成测试。决策接口仍为 JSON Lines v1。
+
 ## [0.5.0](https://github.com/ZhangsCode/majsoul_assit/releases/tag/v0.5.0)　2026-12-15
 
 - 新增[计分盘与棒数识别](docs/readings.png)。读取局号、余牌、四家点数、立直供托和本场，交叉核对点数。遮挡或支付动画期间保留未知值。

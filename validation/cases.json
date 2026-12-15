@@ -107,6 +107,16 @@
       "doraNames": ["一筒"], "doraCount": 1
     }
   },
+  "pon-green": {
+    "board": {
+      "handNumber": 2, "remaining": 34, "points": [23000, 25000, 24000, 28000], "riichiSticks": 0, "honba": 0,
+      "hand": "7m34677889s77z", "melds": ["666z"], "round": "E", "seat": "N", "dora": "7z",
+      "calls": ["666z", "", "555z", "888p"], "warnings": [],
+      "rivers": ["29p28m57p4z1s3z", "95m6s4z7s4p4z7m", "2z1p9m8s6z9745p", "7p19288m2p1s3m"],
+      "actions": [], "last": null
+    },
+    "advice": {"action": "打", "tile": "7m", "indices": [0], "shanten": 0, "kinds": 2, "total": 8, "doraNames": ["白"], "doraCount": 0}
+  },
   "right-east": {
     "board": {
       "handNumber": 1, "remaining": 48, "points": [25000, 25000, 25000, 25000], "riichiSticks": 0, "honba": 1,

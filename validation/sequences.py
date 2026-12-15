@@ -279,6 +279,80 @@ def check_partial_menus(pipe):
     print(f"OK   {count} partial menus withheld", flush=True)
 
 
+def pon_turns():
+    """Hold the table backdrop fixed and synthesize only the subsequent hand rows."""
+    raw = frame("pon-green")
+    steps = [(raw, "舍牌", "7m")]
+    base = raw.copy()
+    base[848:, 260:1290] = [96, 60, 36]
+    base[848:, 271:1156] = raw[848:, 360:1245]
+    base[755:816, 280:345] = [96, 60, 36]
+    for code in ["1p", "9p", "1m"]:
+        steps.append((base.copy(), None, None))
+        drawn = base.copy()
+        face = tile(code)
+        face[16:36, 60:78] = 222
+        drawn[871:1001, 1184:1270] = cv2.resize(
+            face[15:127, 2:78], (86, 130), interpolation=cv2.INTER_AREA
+        )
+        steps.append((drawn, "舍牌", code))
+    return steps
+
+
+def wait_tray(image):
+    """Synthetic two- and five-bamboo wait preview, rendered only after hover."""
+    img = image.copy()
+    img[682:820, 795:1080] = [25, 19, 16]
+    for i, card in enumerate(["2s", "5s"]):
+        face = tile(card)
+        face[16:36, 60:78] = 222
+        x = 846 + i * 94
+        img[712:788, x : x + 48] = cv2.resize(
+            face[15:127, 2:78], (48, 76), interpolation=cv2.INTER_AREA
+        )
+    return img
+
+
+def check_pon_overlays(pipe):
+    """Keep transient effects separate from actionable or ambiguous controls."""
+    original = frame("pon-green")
+    effect = original.copy()
+    effect[680:827, 1150:1550] = load_image(DATA / "details/click-effect.png")
+    pipe.reset()
+    result = pipe.process(effect, 1)
+    planner = Planner()
+    planner.observe(result, (1920, 1009), 1)
+    target = planner.observe(result, (1920, 1009), 1.35)
+    assert target and target.index == 0 and target.move.tile == "7m", planner.note
+    layout = result.observation.layout
+    assert not layout.uncertain_controls and not layout.marks
+    # An actual face in the same location must still count as a partial menu.
+    effect[718:813, 1468:1528] = 225
+    assert recognize_frame(effect)["choice_uncertain"]
+    raised = move(original, *target.box)
+    preview = wait_tray(raised)
+    assert matches(original, preview, layout, target, hover=True)
+    assert not matches(original, wait_tray(original), layout, target, hover=True)
+    assert not matches(original, preview, layout, target)
+    # Both small faces and a dark panel are present but the board changed.
+    for area in (
+        (slice(338, 426), slice(897, 1031)),
+        (slice(859, 984), slice(271, 357)),
+        (slice(855, 988), slice(450, 528)),
+        (slice(702, 814), slice(1154, 1355)),
+    ):
+        hidden = preview.copy()
+        hidden[area] = 175
+        assert not matches(original, hidden, layout, target, hover=True), area
+    for case in ("riichi", "north-dora", "decline-kan", "nine-terminals"):
+        controls = raised.copy()
+        controls[665:820, 835:1420] = frame(case)[665:820, 835:1420]
+        assert not matches(original, controls, layout, target, hover=True), case
+    options = choose(raised, [["2m", "3m"], ["3m", "5m"]])
+    assert not matches(original, options, layout, target, hover=True)
+    print("OK   post-pon click effects, wait preview, changed faces and real menus", flush=True)
+
+
 def samples():
     chi = frame("chi")
     kan = frame("decline-kan")
@@ -291,6 +365,7 @@ def samples():
         "decline-kan": [(kan, "过", None), (play(kan), "舍牌", "2s")],
         "riichi": [(reach, "立直", None), (restrict(reach, 3), "舍牌", "5m")],
         "meld-wait": [(frame("meld-wait"), None, None)],
+        "pon-green": pon_turns(),
         **openings(),
         **menus(),
     }
@@ -302,7 +377,9 @@ def check_sequence(pipe, profile, width, case, steps):
     now = 2.0
     pad = LocalPad()
     rect = (9182, -1920, 45, width, round(1009 * width / 1920))
-    player = Autoplay(TestPointer(pad), locate=lambda: rect, grab=lambda _: live, clock=lambda: now)
+    player = Autoplay(
+        TestPointer(pad), locate=lambda: rect, grab=lambda _: live, clock=lambda: now
+    )
     clicks = 0
     try:
         player.arm()
@@ -329,7 +406,15 @@ def check_sequence(pipe, profile, width, case, steps):
                     step = player.request[-1]
                     if (
                         case
-                        in ("top-chi", "top-pon", "five-ron", "triple", "abort", "orphans", "pairs")
+                        in (
+                            "top-chi",
+                            "top-pon",
+                            "five-ron",
+                            "triple",
+                            "abort",
+                            "orphans",
+                            "pairs",
+                        )
                         and not index
                     ):
                         expected = {
@@ -356,6 +441,9 @@ def check_sequence(pipe, profile, width, case, steps):
                         step,
                     )
                     if step.kind == "hand":
+                        if case == "pon-green":
+                            assert step.index == (0 if not index else 10), (context, step.index)
+                            raw = resize(wait_tray(image), width)
                         live = render(move(raw, *step.box, rise=int(live.shape[0] * 0.045)), item)
                     now += 0.1
                     player.timer.stop()
@@ -382,5 +470,5 @@ def check_sequences(pipe, profile):
             clicks += check_sequence(pipe, profile, width, case, steps)
             frames += 2 * len(steps)
         print(f"OK   {profile} / {width}px / {clicks} cumulative Qt clicks", flush=True)
-    assert (frames, clicks) == (228, 108)
+    assert (frames, clicks) == (312, 132)
     return frames, clicks

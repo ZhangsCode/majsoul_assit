@@ -21,6 +21,7 @@ ACTIONS = {
     "bright-8s": "过",
     "nine-terminals": "流局",
     "right-east": "过",
+    "pon-green": "打",
 }
 
 
@@ -48,6 +49,8 @@ def check_jianyang():
                 assert reply["tile"] == "9p" and reply["total"] == 8
             if name == "riichi":
                 assert reply["tile"] == "5m" and reply["waitNames"] == ["三索"]
+            if name == "pon-green":
+                assert reply["tile"] == "7m" and reply["waitNames"] == ["二索", "五索"]
             if name == "dim-4p":
                 assert unpack(board.rivers[1])[0] == "1s" and unpack(board.rivers[3])[0] == "1m"
                 assert not board.history.ordered
@@ -67,6 +70,7 @@ def check_jianyang():
             k: standard[k]
             for k in (
                 "pass-2m",
+                "pon-green",
                 "north-dora",
                 "riichi",
                 "meld-wait",

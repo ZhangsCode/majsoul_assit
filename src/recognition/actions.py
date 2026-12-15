@@ -38,7 +38,14 @@ def normalize(mask):
 def glyphs():
     vecs = []
     labels = []
-    for face in ["msyhbd.ttc", "simkai.ttf", "STKAITI.TTF", "simhei.ttf", "msyh.ttc", "simsun.ttc"]:
+    for face in [
+        "msyhbd.ttc",
+        "simkai.ttf",
+        "STKAITI.TTF",
+        "simhei.ttf",
+        "msyh.ttc",
+        "simsun.ttc",
+    ]:
         try:
             font = ImageFont.truetype(str(Path(os.environ["WINDIR"]) / "Fonts" / face), 58)
         except OSError:
@@ -102,7 +109,9 @@ def decode_labels(words):
             continue
         for j, c in enumerate(s):
             if c in "吃碰杠过立直自摸荣和流局":
-                units.append((c, item["x"] + (j + 0.5) * w, item["y"] + 0.5 * item["h"], item["h"]))
+                units.append(
+                    (c, item["x"] + (j + 0.5) * w, item["y"] + 0.5 * item["h"], item["h"])
+                )
     out = {}
     for c, x, y, h in units:
         if c in "吃碰杠过":
@@ -145,6 +154,29 @@ def button_matches(gray):
 
 def known_buttons(gray):
     return {k: box for k, (score, box) in button_matches(gray).items() if score >= 0.655}
+
+
+def _click_blossom(part, box):
+    """Reject a weak ron-glyph lookalike only when the pink cursor effect is isolated."""
+    x, y, h = (round(v) for v in box)
+    area = part[max(0, y - h) : y + h, max(0, x - 128) : x + 128]
+    if not area.size:
+        return False
+    b, g, r = cv2.split(area.astype(np.int16))
+    pink = (r > 161) & (r > g + 31) & (b > g + 20) & (b > 126) & (r > b - 9)
+    # A genuine plaque has a spread of red backing behind the light strokes.
+    red = (r > 72) & (r > g + 36) & (r > b + 38) & (g < 144)
+    cx, cy = x - max(0, x - 128), y - max(0, y - h)
+    wings = np.abs(np.arange(area.shape[1]) - cx) >= 63
+    if wings.sum() < 90 or red[:, wings].mean() > 0.015 or np.count_nonzero(pink) < 480:
+        return False
+    yy, xx = np.where(pink)
+    return bool(
+        abs(float(np.median(xx)) - cx) < 21
+        and abs(float(np.median(yy)) - cy) < 21
+        and 32 < np.ptp(xx) < 125
+        and 32 < np.ptp(yy) < 125
+    )
 
 
 class Buttons:
@@ -219,7 +251,9 @@ class Buttons:
             # text on the table into a click. Require spatial agreement.
             if score >= 0.755 or (score >= 0.615 and corroborated):
                 verified.add(k)
-            elif score >= 0.56:
+            elif score >= 0.56 and not (
+                k == "荣和" and score < 0.655 and not optical and _click_blossom(part, box)
+            ):
                 self.uncertain = True
         self.verified = frozenset(verified)
         self.uncertain |= set(labels) != verified

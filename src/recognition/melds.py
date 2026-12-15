@@ -107,24 +107,37 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
         if (
             -0.61 < u < 0.18
             and 0.016 < v < 0.09
-            and 0.086 <= w / scale < 0.111
+            and (0.086 <= w / scale < 0.111 or 0.13 < w / scale < 0.162)
             and 0.032 < h / scale < 0.053
         ):
-            # Downscaling can connect the two opposite upright faces across
-            # one pixel of bevel. Require separate white interiors on pitch.
+            # Downscaling can join opposite tiles across a pixel of bevel.
+            # Require distinct paper interiors on pitch, including one
+            # sideways tile when a whole three-tile call was joined.
             mask = cv2.inRange(im[y : y + h, x : x + w], (172,) * 3, (255,) * 3)
             parts = sorted(
                 (int(dx), int(dy), int(a), int(b))
                 for dx, dy, a, b, area in cv2.connectedComponentsWithStats(mask, connectivity=4)[
                     2
                 ][1:]
-                if 0.038 < a / scale < 0.058 and 0.033 < b / scale < 0.052 and area > 0.35 * a * b
+                if 0.038 < a / scale < 0.064 and 0.029 < b / scale < 0.052 and area > 0.35 * a * b
             )
-            if (
+            pair = (
                 len(parts) == 2
+                and w / scale < 0.111
+                and all(a < 0.058 * scale and b > 0.033 * scale for dx, dy, a, b in parts)
                 and 0.038 < (parts[1][0] - parts[0][0]) / scale < 0.052
                 and abs(parts[1][1] - parts[0][1]) <= 1
-            ):
+            )
+            triple = (
+                len(parts) == 3
+                and w / scale > 0.13
+                and sum(a > 1.32 * b for dx, dy, a, b in parts) == 1
+                and all(
+                    abs(p[1] - q[1]) <= 0.006 * scale and abs(p[0] + p[2] - q[0]) <= 0.007 * scale
+                    for p, q in zip(parts, parts[1:])
+                )
+            )
+            if pair or triple:
                 fragments.extend((x + dx, y + dy, a, b) for dx, dy, a, b in parts)
             continue
         if not (

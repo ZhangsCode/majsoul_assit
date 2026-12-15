@@ -52,6 +52,7 @@ def main():
                 from sequences import (
                     check_dora_motion,
                     check_partial_menus,
+                    check_pon_overlays,
                     check_sequences,
                     check_wins,
                 )
@@ -60,6 +61,7 @@ def main():
                 frames += n
                 clicks += k
                 if profile == "rules":
+                    check_pon_overlays(pipe)
                     check_wins(pipe)
                     check_dora_motion(pipe)
                     check_partial_menus(pipe)

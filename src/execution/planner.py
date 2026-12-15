@@ -148,12 +148,14 @@ class Planner:
         self.offered = None
         self.current = None
         self.last_sent = None
+        self.last_discard = None
         self.note = "等待清晰牌桌"
 
     def interrupt(self, note, *, uncertain=None):
         """Forget a stale sequence but remember the last possibly submitted event."""
         if uncertain is not None:
             self.last_sent = self._event(uncertain)
+            self.last_discard = None
         self.pending = None
         self.cancel_offer(note)
 
@@ -180,6 +182,7 @@ class Planner:
         else:
             self.pending = Pending(step, now, step.kind == "hand")
         self.last_sent = self._event(step)
+        self.last_discard = step.move if step.kind == "hand" else None
         note = "已确认出牌，等待读回" if step.confirm else "已点" + step.label + "，等待牌面变化"
         self.cancel_offer(note)
 
@@ -202,7 +205,9 @@ class Planner:
         if (
             not clear
             or age > SELECT_MAX
-            or move.before != b
+            # Bookkeeping can catch up after a call without changing a
+            # single visible tile. All visible board fields must agree.
+            or replace(move.before, history=None) != replace(b, history=None)
             or b.size != 14
             or b.actions
             or b.riichi[0]
@@ -222,11 +227,16 @@ class Planner:
             not rest
             or max(rest) - min(rest) > oh * 0.09
             or abs(median(rest) - oy) > oh * 0.065
-            or not 0.21 * oh < oy - y < 0.43 * oh
             or max(abs(x - ox), abs(w - ow), abs(h - oh)) > max(2, 0.055 * ow)
             or unpack(b.hand)[i] != move.tile
         ):
             p.can_confirm = False
+            return None
+        if not 0.21 * oh < oy - y < 0.43 * oh:
+            # One early frame may still show the press animation. Only
+            # two later, stable raised frames can ever authorize a tap.
+            if age > 0.45 or not 0 <= oy - y <= 0.21 * oh or self.previous:
+                p.can_confirm = False
             return None
         return replace(old, box=box, confirm=True)
 
@@ -237,6 +247,55 @@ class Planner:
         b = step.move.before
         source = (b.last, b.rivers[b.last.seat]) if b.last else None
         return (step.kind, b.hand, b.melds, b.round, b.seat, b.rivers[0], source)
+
+    def _claimed_and_redrawn(self, b):
+        """Two identical hands can be separate turns when the discard was claimed."""
+        move = self.last_discard
+        if not move or not b.history or b.size != 14 or b.actions or b.warnings:
+            return False
+        old = move.before
+        if (
+            not old.history
+            or b.hand != old.hand
+            or b.melds != old.melds
+            or b.rivers[0] != old.rivers[0]
+            or b.calls[1:] == old.calls[1:]
+            or old.remaining is None
+            or b.remaining is None
+            or b.remaining >= old.remaining
+            or b.wall_gap != 1
+            or (b.round, b.seat, b.hand_number, b.honba)
+            != (old.round, old.seat, old.hand_number, old.honba)
+            or unpack(b.dora)[:1] != unpack(old.dora)[:1]
+        ):
+            return False
+        n = len(old.history.events)
+        if b.history.events[:n] != old.history.events:
+            return False
+        events = b.history.events[n:]
+        if not events or (events[-1].kind, events[-1].seat, events[-1].tiles) != (
+            "draw",
+            0,
+            move.tile,
+        ):
+            return False
+        # The previous physical discard must be in a new, attributed opposing meld.
+        for i, e in enumerate(events):
+            if e.kind != "discard" or e.seat != 0:
+                continue
+            return e.tiles == move.tile and any(
+                c.kind == "call"
+                and c.source == 0
+                and c.taken == move.tile
+                and c.seat != 0
+                and c.step > e.step
+                and c.step < events[-1].step
+                and b.call_groups
+                and c.tiles in b.call_groups[c.seat]
+                and b.calls[c.seat] != old.calls[c.seat]
+                for c in events[i + 1 :]
+            )
+        return False
 
     def _ordinary(self, result, b, lay):
         need(not lay.choices, "组合需要手选")
@@ -289,7 +348,7 @@ class Planner:
                 and Counter(unpack(b.hand)) == Counter(m.rest)
                 and group_keys(old) == group_keys(b)
             )
-            need(taken or recorded, "等待舍牌生效")
+            need(taken or recorded or self._claimed_and_redrawn(b), "等待舍牌生效")
         elif m.action == "过":
             need(not b.actions or b.last != old.last or not same_hand, "等待跳过生效")
         elif m.action in ("打", "立直"):
@@ -352,9 +411,16 @@ class Planner:
         try:
             b, lay = table(result, width, height)
             step = self._selection(result, b, lay, stamp, pointer_clear)
+            if step is None and self.pending and self.pending.can_confirm and age >= SELECT_MIN:
+                self.cancel_offer("等待选牌动画")
+                return None
             if step is None:
                 step = self._next(result, b, lay, width, height)
-                need(self._event(step) != self.last_sent, "已操作，等待新回合")
+                need(
+                    self._event(step) != self.last_sent
+                    or (step.kind == "hand" and self._claimed_and_redrawn(b)),
+                    "已操作，等待新回合",
+                )
                 if step.kind == "hand":
                     step = replace(step, selection_state=self._selection_state(result, lay))
         except Wait as e:

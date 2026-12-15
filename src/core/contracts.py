@@ -201,7 +201,11 @@ class Presenter(Protocol):
 
 
 class Pointer(Protocol):
-    """A local pointer driver. Points are client pixels of the verified window."""
+    """A local pointer driver. Points are client pixels of the verified window.
+
+    Drivers may expose arrived(rect, point) for a deferred position check.
+    The final click must always verify the destination itself.
+    """
 
     def arm(self) -> bool: ...
     def disarm(self) -> None: ...

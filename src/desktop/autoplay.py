@@ -10,6 +10,10 @@ from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 from .capture import capture, foreground
 
 AIM_MS = 95
+# A hand tile is already a valid target at rest. Lingering here raises it
+# and can open a wait preview across the area used by the action buttons.
+HAND_AIM_MS = 8
+SETTLE_MS = 24
 RESTORE_MS = 85
 PRESS_AGE = 0.68
 SAMPLE_MS = 225
@@ -28,6 +32,8 @@ class Autoplay(QObject):
         self.active = False
         self.bound = None
         self.request = None
+        self.settling = False
+        self.blocked = None
         self.planner = Planner()
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -62,6 +68,7 @@ class Autoplay(QObject):
         self.timer.stop()
         self.return_timer.stop()
         self.request = None
+        self.settling = False
 
     def stop(self, reason="已切回手动"):
         """Explicit off or application shutdown. Transient events use hold()."""
@@ -69,6 +76,7 @@ class Autoplay(QObject):
         self.active = False
         self.bound = None
         self.planner.reset()
+        self.blocked = None
         try:
             self.pointer.disarm()
         finally:
@@ -84,6 +92,7 @@ class Autoplay(QObject):
         except Exception:
             reason = "等待鼠标状态恢复"
         if context_lost or uncertain is not None:
+            self.blocked = None
             self.planner.interrupt(reason, uncertain=uncertain)
         else:
             self.planner.cancel_offer(reason, invalidate_selection=True)
@@ -112,6 +121,15 @@ class Autoplay(QObject):
             and 0 <= self.clock() - stamp <= PRESS_AGE
         )
 
+    def _miss(self, step, reason):
+        # If hovering consistently changes this particular hand, avoid a
+        # continuous lift/drop cycle. Never delay another draw or a menu.
+        if step.kind == "hand" and not step.confirm:
+            count = self.blocked[1] + 1 if self.blocked and self.blocked[0] == step.key else 1
+            delay = (0, 0.95, 1.8, 2.6)[min(count - 1, 3)]
+            self.blocked = step.key, count, self.clock() + delay
+        self.hold(reason)
+
     def process(self, rect, result, stamp, frame):
         if not self.active or self.busy:
             return result
@@ -132,6 +150,14 @@ class Autoplay(QObject):
             self.changed.emit(True, self.planner.note)
             if step is None:
                 return self.planner.preview(result)
+            if self.blocked:
+                key, _, deadline = self.blocked
+                if step.key != key:
+                    self.blocked = None
+                elif self.clock() < deadline:
+                    self.planner.cancel_offer("等待手牌稳定")
+                    self.changed.emit(True, self.planner.note)
+                    return result
             layout = result.observation.layout
             if not matches(frame, self.grab(rect), layout, step) or not self._check(rect, stamp):
                 self.hold("牌面有变化，重新核对")
@@ -140,11 +166,12 @@ class Autoplay(QObject):
                 self.hold("鼠标已移动，复核当前选择")
                 return result
             if not self.pointer.aim(rect, step.point):
-                self.hold("等待落点可用")
+                self._miss(step, "等待落点可用")
                 return result
             display = self.planner.preview(result)
             self.request = (rect, stamp, frame, layout, display, step)
-            self.timer.start(AIM_MS)
+            self.settling = False
+            self.timer.start(HAND_AIM_MS if step.kind == "hand" else AIM_MS)
             return display
         except Exception:
             self.hold("校验未完成，下一帧重试")
@@ -154,20 +181,33 @@ class Autoplay(QObject):
         if self.request is None or not self.active:
             return
         rect, stamp, frame, layout, display, step = self.request
-        self.request = None
         sending = False
         try:
+            if not self._check(rect, stamp):
+                self.hold("等待新画面和可用鼠标")
+                return
+            arrived = getattr(self.pointer, "arrived", None)
+            if arrived and not arrived(rect, step.point):
+                # Wait in place once. Never pull the pointer back onto a
+                # target after it moved, nor send a press at a nearby pixel.
+                if not self.settling:
+                    self.settling = True
+                    self.timer.start(SETTLE_MS)
+                    return
+                self._miss(step, "鼠标未到达目标，重新定位")
+                return
+            self.request = None
             if not (
-                self._check(rect, stamp)
-                and matches(frame, self.grab(rect), layout, step, hover=not step.confirm)
+                matches(frame, self.grab(rect), layout, step, hover=not step.confirm)
                 and self._check(rect, stamp)
             ):
-                self.hold("落点有变化，重新核对")
+                self._miss(step, "落点有变化，重新核对")
                 return
             sending = True
             if not self.pointer.click(rect, step.point):
-                self.hold("鼠标或窗口有变化，重新定位")
+                self._miss(step, "鼠标或窗口有变化，重新定位")
                 return
+            self.blocked = None
             self.planner.sent(step, self.clock())
             if not step.confirm:
                 self.clicked.emit(step.label, display)

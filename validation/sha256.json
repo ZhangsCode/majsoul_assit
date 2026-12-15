@@ -1,4 +1,5 @@
 {
+  "details/click-effect.png": "848e1d129e03dc4b3c630c1b7e480c6056b230269405cc7d8bbfd9c3f3662ff7",
   "details/last-2m.png": "ced73f08879ea1079c6e322835b2f7971d45cc4f27b1bf6a384bfbfd09990106",
   "details/left-4m.png": "5e7943fd10695492a592efb7cf38173c8490331a9ac242ff1589d324852c2577",
   "details/manzu-digits.png": "30ef823d802c0ffe8340061911b7643386cd08331ba7e514c5ace8395c06f56e",
@@ -21,6 +22,7 @@
   "frames/nine-terminals.png": "5bc0d50ac029668b7584f8ed5ff26f45034705abff50044844f7ab2f61c081ed",
   "frames/north-dora.png": "f104d4143af68fb61a25c576366e87d71aacd5eb88ebd5acfef12363ab07340f",
   "frames/pass-2m.png": "d9a1a5124765e5bc6f16a8cf6295bb13fe6a72e14af86dd9a85ba895cd501cd9",
+  "frames/pon-green.png": "72069ef713396b8d896d55d9d7ba0cfeca00edb6205872c3b50922b01d0cbb3a",
   "frames/right-added-kan.png": "89fcd1884337023f54338021e1c3fea74a4df1d3c6363bc7924a399fc9d14b5e",
   "frames/right-chi.png": "82770b8c44e6f237bbc24e1b0d961dc0d2d3391ab61d2dfcf41b2a1a2fc2b2fe",
   "frames/right-east.png": "4d3a8cb337be67e7f0ead7627f60ab32f3303d52ae4621ec3f669eadc4a5e33c",

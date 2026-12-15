@@ -146,21 +146,29 @@ class WindowsPointer:
         )
 
     def aim(self, rect, point):
+        self.aimed = self.origin = None
+        self.restored = None
         if not self._valid(rect, point):
             return False
-        self.restored = None
         self.origin = win32api.GetCursorPos()
         self.aimed = (rect, point)
         xy = win32gui.ClientToScreen(rect[0], point)
         win32api.SetCursorPos(xy)
-        return win32api.GetCursorPos() == xy
+        # GetCursorPos immediately after SetCursorPos can still see the
+        # previous location. Verify the exact pixel after the event loop
+        # resumes, then again immediately before sending a press.
+        return True
+
+    def arrived(self, rect, point):
+        return (
+            self.aimed == (rect, point)
+            and self._valid(rect, point)
+            and win32api.GetCursorPos() == (rect[1] + point[0], rect[2] + point[1])
+        )
 
     def click(self, rect, point):
-        if self.aimed != (rect, point) or not self._valid(rect, point):
-            return False
-        xy = (rect[1] + point[0], rect[2] + point[1])
         if (
-            win32api.GetCursorPos() != xy
+            not self.arrived(rect, point)
             or self.interrupted()
             or win32gui.GetForegroundWindow() != rect[0]
         ):

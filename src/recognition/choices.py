@@ -48,6 +48,27 @@ def read_choices(im, boxes, hand, scale):
     options.sort()
     if not options:
         return (), False
+    # A pale countdown 5 can look like a single face at the far right.
+    # Never remove part of a possible row, even if it is partly obscured.
+    if len(options) == 1:
+        x, y, w, h = options[0]
+        if (
+            0.476 * scale < x + w / 2 - center < 0.563 * scale
+            and 0.052 * scale < w < 0.073 * scale
+        ):
+            patch = im[y : y + h, x : x + w]
+            rim = max(2, round(w * 0.08))
+            # An upright card retains bright paper on both edges. A glyph
+            # has exposed blue felt on both sides, including the lower edge.
+            blue, green, red = np.moveaxis(patch.astype(np.int16), -1, 0)
+            felt = (blue > red + 32) & (green > red + 10) & (red < 98)
+            if (
+                felt[:, :rim].mean() > 0.36
+                and felt[:, -rim:].mean() > 0.36
+                and felt[-rim:, :].mean() > 0.35
+                and np.mean(patch.min(2) > 158) < 0.59
+            ):
+                return (), False
     if not 2 <= len(options) <= 16:
         return (), True
 

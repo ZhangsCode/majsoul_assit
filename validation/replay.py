@@ -87,6 +87,7 @@ def check_grid():
         "dim-4p",
         "bright-8s",
         "right-east",
+        "pon-green",
         "nine-terminals",
     ):
         case = CASES[name]["board"]
