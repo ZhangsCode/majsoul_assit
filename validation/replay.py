@@ -70,6 +70,31 @@ def check_inputs():
     print("OK   scoreboard crop and 12 synthetic format/size cases", flush=True)
 
 
+def check_grid():
+    """Compare geometry to the actual visible faces, including the stacked pair."""
+    from core.contracts import unpack
+    from recognition.tracking import glow_evidence
+
+    total = 0
+    for name in ("right-added-kan", "right-chi", "dim-4p", "bright-8s", "right-east"):
+        case = CASES[name]["board"]
+        for width in (2560, 1920, 1600, 1440, 1366, 1280, 1100, 960, 854, 800):
+            image = resize(frame(name), width)
+            data = recognize_frame(image)
+            check_values({key: case[key] for key in ("hand", "dora", "calls")}, data, (name, width))
+            for seat, calls in enumerate(case["calls"]):
+                assert len(data["meld_boxes"][seat]) == len(unpack(calls)), (name, width, seat)
+            if case["last"]:
+                assert glow_evidence(image, data) == (case["last"], False), (name, width)
+            if name == "right-east":
+                assert data["rivers"] == case["rivers"], (name, width, data["rivers"])
+            total += 1
+    print(
+        f"OK   {total} hand, meld and indicator scale checks including faint and bright rims",
+        flush=True,
+    )
+
+
 def check_values(expected, actual, context):
     for key, value in expected.items():
         found = actual.get(key)
@@ -83,7 +108,8 @@ def remove_glow(image):
     result = image.copy()
     region = result[177:310, 883:1043]
     b, g, r = cv2.split(region)
-    green = (g > 207) & (cv2.subtract(g, r) > 35) & (cv2.subtract(g, b) > 12)
+    # Remove the whole luminous fringe, including dim cyan, not just its bright core.
+    green = (g > 115) & (cv2.subtract(g, r) > 29) & (b > 100)
     region[green] = (76, 61, 36)
     return result
 
@@ -116,6 +142,47 @@ def check_source(pipe, run):
     cover[278:520, 785:1134] = 0
     _, unknown = run(cover, 31)
     assert unknown["round"] is None and unknown["seat"] is None, unknown
+    # A call window may span a pulse. No history means no inference on a dark frame.
+    pipe.reset()
+    _, first = run(image, 41)
+    assert first["source"] == "对家打二万"
+    _, dark = run(remove_glow(image), 41.8)
+    assert dark["source"] == "对家打二万", dark
+    _, expired = run(remove_glow(image), 42.8)
+    assert not expired["ok"], expired
+    for name, source in (("dim-4p", "上家打四筒"), ("bright-8s", "上家打八索")):
+        pic = frame(name)
+        pipe.reset()
+        _, result = run(pic, 50)
+        assert result["source"] == source, result
+        # Simulate the fully dark phase without altering the visible face.
+        dark = pic.copy()
+        region = dark[265:410, 515:754]
+        b, g, r = cv2.split(region)
+        mask = (g > 110) & (cv2.subtract(g, r) > 28) & (b > 100)
+        region[mask] = (97, 63, 41)
+        _, cached = run(dark, 50.65)
+        assert cached["source"] == source, cached
+        pipe.reset()
+        _, missing = run(dark, 52.3)
+        assert not missing["ok"], missing
+    # The down-pointing marker and two shared rails must agree. The green
+    # pips in the opposite river cannot be taken as a last-discard frame.
+    east = frame("right-east")
+    no_tip = east.copy()
+    no_tip[241:266, 1141:1189] = (146, 86, 62)
+    tip_only = east.copy()
+    tip_only[279:339, 1113:1128] = (146, 86, 62)
+    tip_only[279:339, 1199:1215] = (146, 86, 62)
+    for partial in (no_tip, tip_only):
+        pipe.reset()
+        _, blocked = run(partial, 60)
+        assert not blocked["ok"], blocked
+    pipe.reset()
+    _, lit = run(east, 62)
+    assert lit.get("source") == "下家打东" and lit.get("total") == 6, lit
+    _, cached = run(no_tip, 62.7)
+    assert cached.get("source") == "下家打东", cached
 
 
 def replay(pipe, profile, full):

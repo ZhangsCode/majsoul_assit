@@ -27,6 +27,8 @@ DOCS = (
     "三家牌河校正对比.png",
     "docs/architecture.png",
     "docs/board.png",
+    "docs/grid.png",
+    "docs/right-east.png",
     "docs/engine.png",
     "docs/sequence.png",
 )

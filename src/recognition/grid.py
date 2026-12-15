@@ -1,0 +1,297 @@
+"""Position-aware recovery for visible tile faces on a four-player table.
+
+A cell proposes where to look. Only pixels can establish an occupied cell.
+All measurements use this frame's hand scale, never a desktop resolution.
+"""
+
+from statistics import median
+
+import cv2
+import numpy as np
+
+from .tiles import _match, _orient
+
+
+def red_glint(face):
+    """Recover a red five from chroma when diagonal white light washes out the ink."""
+    b, g, r = cv2.split(face.astype(np.int16))
+    red = r - np.maximum(g, b)
+    if np.mean(red > 35) < 0.095 or np.mean(np.minimum(np.minimum(b, g), r) > 238) < 0.006:
+        return None
+    stain = np.maximum(0, red - 9)
+    flat = np.full_like(face, 220)
+    flat[:, :, :2] = np.clip(220 - stain[:, :, None] * 2.4, 0, 220)
+    flat[:, :, 2] = np.clip(220 - stain * 0.8, 0, 220)
+    code, score = _match(flat)
+    if code in ("0p", "0m", "0s") and score >= 0.78:
+        return code, score
+    return None
+
+
+def fit_hand_cells(im, band):
+    """Snap a shrunken, glint-split detection to its neighbors only on a strong match."""
+    if len(band) < 4:
+        return band
+    width = round(median(b[2] for b in band))
+    height = round(median(b[3] for b in band))
+    y = round(median(b[1] for b in band))
+    pitch = median([b[0] - a[0] for a, b in zip(band, band[1:])])
+    out = []
+    for i, box in enumerate(band):
+        x, by, w, h = box
+        if w < 0.93 * width and abs(by - y) < 0.15 * height:
+            anchor = band[i - 1][0] + pitch if i else band[i + 1][0] - pitch
+            if abs(anchor - x) < 0.28 * width:
+                fitted = (round(anchor), y, width, height)
+                if red_glint(_orient(im, fitted)):
+                    box = fitted
+        out.append(box)
+    return out
+
+
+def _recover_face(im, x, y, w, h):
+    """Require real paper along all four sides. A covered gap is not a white dragon."""
+    if x < 1 or y < 1 or x + w >= im.shape[1] or y + h > im.shape[0]:
+        return False
+    face = im[y : y + h, x : x + w]
+    b, g, r = cv2.split(face)
+    lo = cv2.min(b, cv2.min(g, r))
+    hi = cv2.max(b, cv2.max(g, r))
+    paper = (lo >= 156) & (hi - lo < 67)
+    u, v = max(2, round(0.11 * w)), max(2, round(0.09 * h))
+    if (
+        paper.mean() < 0.42
+        or min(paper[:v].mean(), paper[-v:].mean(), paper[:, :u].mean(), paper[:, -u:].mean())
+        < 0.50
+    ):
+        return False
+    # A pure white area with no visible boundary isn't evidence of an extra tile.
+    label, score = _match(_orient(im, (x, y, w, h)))
+    if label == "5z":
+        side = im[y + v : y + h - v, [x - 1, x + w], :].mean(axis=2)
+        if np.mean(side < 178, axis=0).min() < 0.32:
+            return False
+    return score >= 0.76
+
+
+def hand_grid(im, candidates, scale):
+    """Restore interior omissions from the measured pitch of the remaining hand."""
+    if len(candidates) < 3:
+        return candidates
+    center = im.shape[1] / 2
+    origin = center - 0.682 * scale
+    base = max(y + h for x, y, w, h in candidates)
+    row = [c for c in candidates if abs(c[1] + c[3] - base) < 0.065 * scale]
+    gaps = [
+        b[0] - a[0] for a, b in zip(row, row[1:]) if 0.079 * scale < b[0] - a[0] < 0.096 * scale
+    ]
+    if len(gaps) < 2 or not row or abs(row[0][0] - origin) > 0.11 * scale:
+        return candidates
+    pitch = median(gaps)
+    if abs(row[0][0] - origin) < 0.02 * scale:
+        origin = row[0][0]
+    # Only fill between two observed anchors or immediately before the first.
+    # The draw is separated by a wider space. Never guess a missing end tile.
+    slots = {}
+    for x, y, w, h in row:
+        col = round((x - origin) / pitch)
+        if 0 <= col < 14 and abs(x - origin - col * pitch) < 0.40 * pitch:
+            slots[col] = x
+    if not slots or len(slots) < 3 or max(slots) + 1 == len(slots):
+        return candidates
+    width = round(median(c[2] for c in row))
+    height = round(median(c[3] for c in row))
+    baseline = round(median(c[1] for c in row))
+    found = []
+    for i in range(max(slots)):
+        if i in slots:
+            continue
+        x = round(origin + i * pitch)
+        if i - 1 in slots:
+            x = round(slots[i - 1] + pitch)
+        if i + 1 in slots and abs(slots[i + 1] - x - pitch) < 0.12 * pitch:
+            x = round((x + slots[i + 1] - pitch) / 2)
+        if any(abs(x - c[0]) < 0.65 * pitch for c in candidates):
+            continue
+        for y in (baseline, baseline - round(0.045 * scale)):
+            if _recover_face(im, x, y, width, height):
+                found.append((x, y, width, height))
+                break
+    return sorted(candidates + found)
+
+
+def side_lane(u, v):
+    """The table edge fans out towards the player. Exclude avatars and the wall."""
+    if u > 0:
+        return 0.02 < v < 0.55 and abs(u - (0.519 + 0.325 * v)) < 0.078
+    return 0.31 < v < 0.95 and abs(-u - (0.510 + 0.317 * v)) < 0.092
+
+
+def _nested(small, big):
+    x, y, w, h = small
+    a, b, c, d = big
+    return a <= x + w / 2 < a + c and b <= y + h / 2 < b + d
+
+
+def side_cells(im, boxes, scale, top):
+    """Split merged melds at the darker seams, including sideways kakan pairs."""
+    center = im.shape[1] / 2
+    added, replaced = [], set()
+    for sign in (-1, 1):
+        x0, x1 = sorted(round(center + sign * a * scale) for a in (0.43, 0.90))
+        y0, y1 = (0.29, 0.96) if sign < 0 else (0.01, 0.56)
+        x0, y0 = max(0, x0), max(0, round(top + y0 * scale))
+        roi = im[y0 : round(top + y1 * scale), x0:x1]
+        if not roi.size:
+            continue
+        mask = cv2.inRange(roi, (185, 185, 185), (255, 255, 255))
+        _, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+        possible = []
+        for a, b, w, h, area in stats[1:]:
+            if area < 0.00038 * scale**2:
+                continue
+            x, y, w, h = x0 + int(a), y0 + int(b), int(w), int(h)
+            u, v = (x + w / 2 - center) / scale, (y + h / 2 - top) / scale
+            if not side_lane(u, v):
+                continue
+            if not 0.040 < w / scale < 0.113 or not 0.016 < h / scale < 0.091:
+                continue
+            possible.append((x, y, w, h))
+        for old in boxes:
+            if not x0 < old[0] < x1 or old[2] < 0.04 * scale:
+                continue
+            contained = [p for p in possible if _nested(p, old)]
+            if len(contained) < 2:
+                continue
+            # A single tile split by its printed figure has no full tile pitch.
+            if not any(
+                abs(a[0] - b[0]) > 0.75 * min(a[2], b[2])
+                or abs(a[1] - b[1]) > 0.80 * min(a[3], b[3])
+                for a in contained
+                for b in contained
+            ):
+                continue
+            replaced.add(old)
+            added.extend(contained)
+    if not replaced:
+        return boxes
+    return [b for b in boxes if b not in replaced] + sorted(set(added))
+
+
+def blue_paper(im):
+    """Recognize the blue paper tint when a player points at an identical tile."""
+    b, g, r = cv2.split(im)
+    return (
+        (b > 168)
+        & (g > 143)
+        & (r >= 99)
+        & (cv2.subtract(b, g) > 13)
+        & (cv2.subtract(b, g) < 49)
+        & (cv2.subtract(g, r) > 27)
+        & (cv2.subtract(g, r) < 76)
+    )
+
+
+def river_tints(im, boxes, scale, top):
+    """Recover blue-highlighted discards outside the ordinary white-paper mask."""
+    cx = im.shape[1] / 2
+    x0, y0 = max(0, round(cx - 0.46 * scale)), max(0, round(top + 0.08 * scale))
+    region = im[y0 : round(top + 0.75 * scale), x0 : round(cx + 0.46 * scale)]
+    if not region.size:
+        return im, boxes
+    blue = blue_paper(region)
+    if np.count_nonzero(blue) < 0.0003 * scale**2:
+        return im, boxes
+    _, _, stats, _ = cv2.connectedComponentsWithStats(blue.astype(np.uint8), connectivity=4)
+    new = []
+    for a, b, w, h, area in stats[1:]:
+        if area < 0.0003 * scale**2 or area < 0.34 * w * h:
+            continue
+        box = (x0 + int(a), y0 + int(b), int(w), int(h))
+        if 0.033 < w / scale < 0.092 and 0.018 < h / scale < 0.085:
+            new.append(box)
+    if not new:
+        return im, boxes
+    tinted = im.copy()
+    for x, y, w, h in new:
+        area = tinted[y : y + h, x : x + w]
+        # Pointing applies a blue filter to the whole face, including red ink.
+        white = np.percentile(area, 84, axis=(0, 1))
+        gain = np.clip(222 / np.maximum(white, 1), 0.9, 1.8)
+        area[:] = np.minimum(255, area * gain).astype(np.uint8)
+    remaining = [old for old in boxes if not any(_nested(old, b) for b in new)]
+    return tinted, remaining + new
+
+
+def _slot(box, center, scale, top):
+    """Quantize the *face* in player order, before matching its printed value.
+
+    Perspective changes the transverse pitch from one row to the next.
+    Use the top of a face along a side, where bevel height varies with occlusion.
+    """
+    x, y, w, h = box
+    u, v = (x + w / 2 - center) / scale, (y - top) / scale
+    a, b = w / scale, h / scale
+    if abs(u) < 0.235 and 0.49 < v < 0.71 and 0.042 < a < 0.092 and 0.033 < b < 0.081:
+        seat = 0
+        row = round((v - 0.503) / 0.059)
+        pitch = 0.0575 + 0.0016 * row
+        col = round((u + 0.006) / pitch + 2.5)
+    elif abs(u) < 0.197 and 0.08 < v < 0.241 and 0.034 < a < 0.073 and 0.022 < b < 0.062:
+        seat = 2
+        row = round((0.225 - v) / 0.0405)
+        pitch = 0.05 - 0.00095 * row
+        col = round(-u / pitch + 2.5)
+    elif 0.171 < abs(u) < 0.45 and 0.248 < v < 0.486 and 0.039 < a < 0.088 and 0.019 < b < 0.060:
+        seat = 3 if u < 0 else 1
+        row = round((abs(u) / (1 + 0.48 * (v - 0.28)) - 0.198) / 0.070)
+        j = (v - 0.269) / (0.033 + 0.014 * (v - 0.269))
+        col = round(j if seat == 3 else 5 - j)
+    else:
+        return None
+    if not 0 <= row <= 3 or not 0 <= col <= 7:
+        return None
+    return seat, row, col
+
+
+def river_grid(im, boxes, scale, top):
+    """Reconcile two independent segmentations within the same perspective grid."""
+    cx = im.shape[1] / 2
+    primary = {}
+    for box in boxes:
+        key = _slot(box, cx, scale, top)
+        if key is not None:
+            primary.setdefault(key, []).append(box)
+    # A bevel or a glow can join neighbors in the main pass. Use whiter
+    # paper and exclude the green rim, then fill only genuinely vacant cells.
+    x0, y0 = max(0, round(cx - 0.46 * scale)), max(0, round(top + 0.08 * scale))
+    roi = im[y0 : round(top + 0.75 * scale), x0 : round(cx + 0.46 * scale)]
+    if not roi.size:
+        return []
+    b, g, r = cv2.split(roi)
+    lo = cv2.min(b, cv2.min(g, r))
+    hi = cv2.max(b, cv2.max(g, r))
+    paper = ((lo >= 180) & (hi - lo < 42)).astype(np.uint8)
+    _, _, regions, _ = cv2.connectedComponentsWithStats(paper, connectivity=4)
+    extra = {}
+    for x, y, w, h, area in regions[1:]:
+        if area < 0.00035 * scale**2 or area < 0.30 * w * h:
+            continue
+        box = (int(x) + x0, int(y) + y0, int(w), int(h))
+        key = _slot(box, cx, scale, top)
+        if key is None or key in primary:
+            continue
+        seat, row, col = key
+        if (seat in (1, 3) and h / scale > 0.053) or (seat == 2 and h / scale > 0.050):
+            continue
+        if key in extra or any(
+            _nested(box, old) or _nested(old, box)
+            for k, faces in primary.items()
+            if k[:2] == key[:2]
+            for old in faces
+        ):
+            continue
+        extra[key] = [box]
+    # Retain geometric order within each row. A riichi tile changes the
+    # following pitch and two different faces can straddle one column.
+    return [box for faces in (*primary.values(), *extra.values()) for box in faces]

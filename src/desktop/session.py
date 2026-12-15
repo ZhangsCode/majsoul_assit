@@ -4,7 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from core.contracts import Controller, Presenter
+from core.contracts import Analysis, Controller, Presenter
 from core.pipeline import Pipeline
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
@@ -15,6 +15,7 @@ SAMPLE_MS = 1000
 CHECK_MS = 100
 FRESH_SECONDS = 1.18
 CLEAR_SECONDS = 1.42
+RECHECK_MS = 190
 
 
 class Session(QObject):
@@ -52,6 +53,9 @@ class Session(QObject):
         self.tick = QTimer(self)
         self.tick.setTimerType(Qt.PreciseTimer)
         self.tick.timeout.connect(self.sample)
+        self.retry = QTimer(self)
+        self.retry.setSingleShot(True)
+        self.retry.timeout.connect(self.sample)
 
     def start(self):
         self.review()
@@ -65,19 +69,34 @@ class Session(QObject):
             self.guard.setInterval(40 if active else CHECK_MS)
 
     def set_automatic(self, enabled):
-        if self.closing or not self.running or self.player is None:
+        if self.closing or self.player is None or self.player.active == enabled:
             return
         self.invalidate()
         if enabled:
             self.player.arm()
+            if not self.running:
+                self.hold_input("已暂停，继续后恢复")
         else:
             self.player.stop()
+        if self.running and self.target is not None:
+            self.retry.start(1)
 
-    def stop_input(self, reason):
+    def toggle_automatic(self):
+        if self.player is not None:
+            self.set_automatic(not self.player.active)
+
+    def hold_input(self, reason):
         if self.player is not None and self.player.active:
-            self.player.stop(reason)
+            # Older replacement controllers without hold() must still cancel
+            # scheduled input. The bundled controller retains the user's mode.
+            hold = getattr(self.player, "hold", None)
+            if hold:
+                hold(reason, context_lost=True)
+            else:
+                self.player.stop(reason)
 
     def invalidate(self):
+        self.retry.stop()
         self.epoch += 1
         self.view.clear()
         self.shown_at = None
@@ -89,14 +108,17 @@ class Session(QObject):
         if self.closing:
             return
         self.running = not paused
-        self.stop_input("已暂停，自动打牌关闭")
+        if paused:
+            self.hold_input("已暂停，继续后恢复")
         self.target = None
         self.invalidate()
         if paused:
-            self.view.status("已暂停", "暂停期间不读取画面。")
+            self.view.status("已暂停", "暂停期间不读取画面、不点击。F8 仍可切换自动打牌。")
         else:
             self.view.status("等待雀魂回到前台", "切回四人牌桌即可继续识别。")
             self.review()
+            if self.player is not None and self.player.active:
+                self.hold_input("复核当前牌桌" if self.target else "等待雀魂回到前台")
 
     def review(self):
         if self.closing or not self.running:
@@ -120,13 +142,14 @@ class Session(QObject):
         rect = self.target
         if not rect or (self.player is not None and self.player.busy):
             return
+        self.retry.stop()
         epoch, stamp = self.epoch, self.clock()
         try:
             frame = self.grab(rect)
         except Exception:
             frame = None
         if frame is None or not np.any(frame[::45, ::45] > 55):
-            self.stop_input("无法读取牌桌，自动打牌关闭")
+            self.hold_input("等待牌桌可见")
             self.invalidate()
             self.view.status("未能读取可见牌桌", "请保持窗口可见，并完整放在一台显示器内。")
             return
@@ -146,25 +169,33 @@ class Session(QObject):
         if self.closing or not self.running or epoch != self.epoch:
             return
         if self.locate() != rect or self.clock() - stamp > FRESH_SECONDS:
-            self.stop_input("画面过期，自动打牌关闭")
+            self.hold_input("画面过期，等待重读")
             self.invalidate()
             return
         if future.exception():
-            self.stop_input("分析异常，自动打牌关闭")
+            self.hold_input("分析未完成，下一帧重试")
             self.invalidate()
             self.view.status("分析未完成", "下一帧将自动重试。")
             return
         self.shown_at = stamp
         result = future.result()
-        if self.player is not None and self.player.active and source and source[0] is not None:
+        if isinstance(result, Analysis) and result.observation.modal:
+            self.hold_input("等待弹窗关闭")
+        elif self.player is not None and self.player.active and source and source[0] is not None:
             result = self.player.process(rect, result, stamp, source[0])
+        elif isinstance(result, Analysis) and not result.reply.get("ok"):
+            board = result.observation.board
+            if board and board.size == 13 and set(board.actions) & {"吃", "碰", "杠", "荣和"}:
+                # Don't sample the same phase of a one-second pulsing highlight.
+                self.retry.start(RECHECK_MS)
         self.view.present(rect, result)
 
     def close(self):
         if self.closing:
             return
         self.closing = True
-        self.stop_input("已关闭")
+        if self.player is not None and self.player.active:
+            self.player.stop("已关闭")
         self.tick.stop()
         self.guard.stop()
         self.invalidate()

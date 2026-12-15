@@ -6,8 +6,9 @@ import numpy as np
 from core.contracts import Issue
 
 from .choices import bright_face, read_choices
+from .grid import fit_hand_cells, hand_grid, red_glint, river_grid, river_tints
 from .melds import _melds
-from .tiles import _boxes, _check_man, _match, _normal, _orient
+from .tiles import _boxes, _check_bamboo, _check_man, _match, _normal, _orient
 from .winds import read_winds
 
 
@@ -35,6 +36,7 @@ def _hand_boxes(im, boxes):
     )
     if not candidates or candidates[0][0] < w * 0.015:
         raise ValueError("未定位到手牌。")
+    candidates = hand_grid(im, candidates, s)
     center = w / 2
     starts = [a for a in candidates if abs(a[0] - (center - 0.682 * s)) < 0.15 * s]
     if not starts:
@@ -53,22 +55,34 @@ def _hand_boxes(im, boxes):
         band.append(b)
     if len(band) > 14:
         raise ValueError("手牌区受到遮挡。")
-    bottom = float(np.median([b[1] + b[3] for b in band])) + 0.008 * scale
-    return band, scale, bottom - scale
+    bottoms = [b[1] + b[3] for b in band]
+    bottom = float(max(bottoms) if len(band) == 2 else np.median(bottoms)) + 0.008 * scale
+    return fit_hand_cells(im, band), scale, bottom - scale
 
 
 def _dora(im, boxes, scale, top, warnings):
     candidates = sorted(
         b
         for b in boxes
-        if b[0] < im.shape[1] * 0.20
-        and -0.01 <= (b[1] - top) / scale < 0.09
+        # Five face-up indicators occupy one row. At small widths the
+        # emblem on the far wall otherwise resembles a sixth indicator.
+        if b[0] < min(im.shape[1] * 0.20, scale * 0.30)
+        and 0.012 <= (b[1] - top) / scale < 0.075
         and 0.032 < b[2] / scale < 0.057
         and 0.052 < b[3] / scale < 0.087
         and 1.17 < b[3] / b[2] < 1.83
     )
     values = [_match(_orient(im, b)) for b in candidates[:5]]
-    if not values or any(x[1] < 0.65 for x in values):
+    contiguous = all(
+        0.039 * scale < b[0] - a[0] < 0.065 * scale and abs(a[1] - b[1]) < 0.012 * scale
+        for a, b in zip(candidates, candidates[1:])
+    )
+    if (
+        not values
+        or not contiguous
+        or candidates[0][0] > 0.060 * scale
+        or any(x[1] < 0.65 for x in values)
+    ):
         warnings.append(Issue("dora"))
     return [x[0] for x in values]
 
@@ -76,6 +90,8 @@ def _dora(im, boxes, scale, top, warnings):
 def _rivers(im, boxes, scale, top, warnings):
     # The four rows follow a slight perspective. Project side columns back
     # onto a straight line before sorting each player's discards.
+    im, boxes = river_tints(im, boxes, scale, top)
+    boxes = river_grid(im, boxes, scale, top)
     buckets = [[], [], [], []]
     center = im.shape[1] / 2
     for box in boxes:
@@ -119,6 +135,7 @@ def _rivers(im, boxes, scale, top, warnings):
                 name, score = choices[0][0], 0.52
         if not sideways:
             name, score = _check_man(face, name, score)
+            name, score = _check_bamboo(face, name, score)
         buckets[seat].append((rank, name, score, sideways, box))
     rivers, riichi = [], []
     for seat, rows in enumerate(buckets):
@@ -160,7 +177,8 @@ def recognize_frame(im):
         raise ValueError("场景过于复杂。")
     raw_hand = []
     for box in hand_boxes:
-        name, score = _match(_orient(im, box))
+        face = _orient(im, box)
+        name, score = red_glint(face) or _match(face)
         if score < 0.72:
             choices = [(name, score)] + [
                 _match(_orient(im, box, pad=p)) for p in (0.022, 0.065, 0.094)
@@ -176,7 +194,8 @@ def recognize_frame(im):
         warnings.append(Issue("hand", 0, low))
     hand = [r[0] for r in raw_hand]
     concealed = []
-    groups = _melds(im, boxes, scale, top, hand_boxes, warnings, concealed)
+    meld_boxes = [[], [], [], []]
+    groups = _melds(im, boxes, scale, top, hand_boxes, warnings, concealed, face_boxes=meld_boxes)
     calls = [sum(g, []) for g in groups]
     size = len(hand) + 3 * len(groups[0])
     if size not in (13, 14):
@@ -206,4 +225,5 @@ def recognize_frame(im):
         choices=choices,
         choice_uncertain=unclear,
         river_boxes=river_boxes,
+        meld_boxes=meld_boxes,
     )

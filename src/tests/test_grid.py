@@ -1,0 +1,157 @@
+"""Negative controls for grid recovery, call history and animated tiles."""
+
+import unittest
+
+import cv2
+import numpy as np
+from core.contracts import Board, Issue
+from recognition.choices import bright_face
+from recognition.grid import hand_grid, red_glint
+from recognition.reader import _modal
+from recognition.table import _dora
+from recognition.tiles import _match, _orient, _check_bamboo
+from recognition.tracking import Timeline, _rim_score, glow_evidence
+from test_recognition import FACES, board, tile
+
+
+class TestGrid(unittest.TestCase):
+    def test_missing_candidate_still_needs_a_face(self):
+        pic = board(["2p", "3p", "4p", "5z", "7s", "8s"])
+        boxes = [(271 + 88 * i, 896, 85, 128) for i in range(6)]
+        for i, value in [(0, "2p"), (2, "4p"), (3, "5z")]:
+            gapped = boxes[:i] + boxes[i + 1 :]
+            restored = hand_grid(pic, gapped, 1010)
+            self.assertEqual(restored, boxes)
+            self.assertEqual(_match(_orient(pic, restored[i]))[0], value)
+            x, y, w, h = boxes[i]
+            for fill in (40, 222):
+                hidden = pic.copy()
+                hidden[y : y + h, x - 2 : x + w + 2] = fill
+                self.assertEqual(hand_grid(hidden, gapped, 1010), gapped)
+        self.assertEqual(hand_grid(pic, boxes[:-1], 1010), boxes[:-1])
+
+    def test_placeholder_outside_indicator_strip(self):
+        pic = board(["2p", "3p", "4p"])
+        warnings = []
+        self.assertEqual(
+            _dora(pic, [(27, 74, 49, 65), (352, 105, 33, 53)], 1010, 22, warnings), ["5z"]
+        )
+        self.assertFalse(warnings)
+        _dora(pic, [(27, 74, 49, 65), (131, 74, 49, 65)], 1010, 22, warnings)
+        self.assertIn(Issue("dora"), warnings)
+
+    def test_diagonal_glint_preserves_red_but_never_unshades_it(self):
+        y, x = np.indices((72, 72))
+        for path in sorted(FACES.glob("??.png")):
+            name = path.stem
+            pic = tile(name)[16:125, 3:77].copy()
+            pic[:19, 57:] = 222
+            pic = cv2.resize(pic, (72, 72))
+            for gain in (1, 0.58):
+                for offset in (22, 62, 92):
+                    stripe = np.clip(1 - abs(x + 0.7 * y - offset) / 15, 0, 1)
+                    lit = np.clip(pic * gain + stripe[:, :, None] * 142, 0, 255).astype(np.uint8)
+                    with self.subTest(face=name, gain=gain, x=offset):
+                        result = red_glint(lit)
+                        if name.startswith("0"):
+                            self.assertIsNotNone(result)
+                            self.assertEqual(result[0], name)
+                            self.assertEqual(bright_face(lit, (0, 0, 72, 72)), gain == 1)
+                        else:
+                            self.assertIsNone(result)
+
+    def test_modal_requires_both_dark_panel_and_gold_button(self):
+        pic = np.zeros((1000, 1920, 3), np.uint8)
+        pic[375:625, 600:1320] = (78, 45, 28)
+        self.assertFalse(_modal(pic))
+        pic[621:675, 820:1100] = (73, 196, 235)
+        self.assertTrue(_modal(pic))
+        pic[375:620, 600:1320] = (0, 0, 0)
+        self.assertFalse(_modal(pic))
+
+    def test_side_bevel_never_removes_four_bamboo_column(self):
+        for code in ("2s", "4s"):
+            crop = tile(code)[16:125, 3:77].copy()
+            crop[:19, 57:] = 222
+            face = cv2.resize(crop, (74, 74))
+            face[:, :4] = 65
+            self.assertEqual(_check_bamboo(face, "4s", 0.42)[0], code)
+
+
+class TestRim(unittest.TestCase):
+    def setUp(self):
+        self.pic = np.full((600, 1920, 3), (90, 55, 27), np.uint8)
+        self.boxes = [(600, 320, 70, 42), (600, 411, 70, 42)]
+        self.green = (138, 196, 82)
+        self.data = dict(
+            boxes=[(278, 866, 86, 135)],
+            rivers=["", "", "", "1s4p"],
+            river_boxes=[[], [], [], self.boxes],
+        )
+        for x, y, w, h in self.boxes:
+            self.pic[y : y + h, x : x + w] = 224
+
+    def light(self, index):
+        x, y, w, h = self.boxes[index]
+        cv2.rectangle(self.pic, (x - 4, y - 4), (x + w + 4, y + h + 4), self.green, 3)
+
+    def test_ink_felt_and_one_edge_are_not_a_frame(self):
+        box = self.boxes[-1]
+        self.pic[420:444, 615:656] = self.green
+        self.assertEqual(_rim_score(self.pic, box, 1000), 0)
+        self.pic[405:410, 600:670] = self.green
+        self.assertEqual(_rim_score(self.pic, box, 1000), 0)
+        self.pic[:] = self.green
+        self.pic[411:453, 600:670] = 224
+        self.assertEqual(_rim_score(self.pic, box, 1000), 0)
+
+    def test_only_one_unambiguous_terminal_is_allowed(self):
+        self.light(1)
+        self.assertEqual(glow_evidence(self.pic, self.data), (dict(seat=3, tile="4p"), False))
+        self.light(0)
+        self.assertEqual(glow_evidence(self.pic, self.data), (None, True))
+        self.pic[380:] = 40
+        self.assertEqual(glow_evidence(self.pic, self.data), (None, True))
+
+    def test_neighbor_ink_is_excluded_before_ranking(self):
+        pic = self.pic.copy()
+        pic[394:404, 608:662] = self.green
+        pic[462:473, 608:662] = self.green
+        target = self.boxes[-1]
+        neighbors = [(600, 369, 70, 42), target, (600, 453, 70, 42)]
+        self.assertGreater(_rim_score(pic, target, 1000), 0)
+        self.assertEqual(_rim_score(pic, target, 1000, neighbors), 0)
+
+    def test_drop_cache_on_window_change_conflict_expiry_or_uncertain_last(self):
+        b = Board(
+            "135589p23467s55z",
+            seat="E",
+            round="E",
+            rivers=("", "", "", "1s4p"),
+            dora="4s",
+            actions=("吃", "过"),
+        )
+        data = b.to_wire()
+        source = dict(seat=3, tile="4p")
+        for delay, change, conflict in (
+            (1.46, {}, False),
+            (0.4, {"dora": "7s"}, False),
+            (0.5, {"actions": ["过"]}, False),
+            (0.6, {"warnings": [Issue("river", 3, (1,))]}, False),
+            (0.6, {"warnings": [Issue("river", 3).to_wire()]}, False),
+            (0.7, {}, True),
+        ):
+            history = Timeline()
+            self.assertEqual(history.update(data, 10, glow=source), source)
+            self.assertIsNone(history.update({**data, **change}, 10 + delay, conflict=conflict))
+            self.assertIsNone(history.update(data, 10 + delay + 0.1))
+
+    def test_new_discard_contradicting_light_needs_another_frame(self):
+        history = Timeline()
+        b = Board("135589p23467s55z", rivers=("", "", "", "4p"), actions=("吃", "过"))
+        history.update(b.to_wire(), 1)
+        data = dict(b.to_wire(), rivers=["", "3m", "", "4p"])
+        source = dict(seat=3, tile="4p")
+        self.assertIsNone(history.update(data, 1.3, glow=source))
+        self.assertIsNone(history.update(data, 1.6))
+        self.assertEqual(history.update(data, 1.9, glow=source), source)

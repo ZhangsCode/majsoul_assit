@@ -15,6 +15,42 @@ def _red_ink(tile):
     return np.mean(tint > np.median(tint[paper]) + 44)
 
 
+def _same_red_glint(before, current, box):
+    """Only allow a diagonal reflection on the same stationary non-target red tile."""
+    x, y, w, h = box
+    u, v = max(1, w // 10), max(1, h // 10)
+    a, b = [pic[y + v : y + h - v, x + u : x + w - u] for pic in (before, current)]
+    if not a.size or a.shape != b.shape:
+        return False
+
+    def red(tile):
+        blue, green, r = cv2.split(tile.astype(np.int16))
+        return r - np.maximum(blue, green) > 32
+
+    first, second = red(a), red(b)
+    if min(first.mean(), second.mean()) < 0.10:
+        return False
+    if np.count_nonzero(first & second) < 0.75 * np.count_nonzero(first | second):
+        return False
+    # The white band travels across the same face. Out-of-band pixels must
+    # agree, including the shade of the paper in the riichi selection state.
+    yy, xx = np.indices(a.shape[:2])
+    diagonal = xx + 0.46 * yy
+    excluded = np.zeros_like(first)
+    for tile in (a, b):
+        bright = tile.min(axis=2) > 235
+        if np.mean(bright) < 0.003:
+            continue
+        lo, hi = np.percentile(diagonal[bright], [2, 98])
+        if hi - lo > 0.49 * w:
+            return False
+        excluded |= (diagonal >= lo - 0.13 * w) & (diagonal <= hi + 0.13 * w)
+    if not excluded.any() or np.mean(excluded) > 0.64:
+        return False
+    delta = cv2.absdiff(a, b).max(axis=2)
+    return bool(np.mean(delta[~excluded] > 18) < 0.02)
+
+
 def _piece(before, current, box, slide=0, bright=False, limit=0.84, colors=None):
     """Allow vertical hover travel, but never search left or right for a substitute."""
     x, y, w, h = box
@@ -49,7 +85,21 @@ def _piece(before, current, box, slide=0, bright=False, limit=0.84, colors=None)
     if np.std(patch) < 6:
         # White dragon has little texture. A replacement with printed pips,
         # a dimmed back or an overlay cannot pass this near-flat comparison.
-        return abs(float(check.mean()) - patch.mean()) < 28 and np.std(check) < 11
+        baseline = float(patch.mean())
+        if abs(float(check.mean()) - baseline) < 28 and np.std(check) < 11:
+            return True
+        if not slide or baseline < 165:
+            return False
+        # Only allow a vertical translation. Do not accept a blank area
+        # somewhere else or any new ink in the interior of the face.
+        distance = cv2.matchTemplate(search, patch, cv2.TM_SQDIFF)
+        _, _, (_, dy), _ = cv2.minMaxLoc(distance)
+        aligned = search[dy : dy + h]
+        return bool(
+            abs(float(aligned.mean()) - baseline) < 23
+            and np.std(aligned) < 9
+            and np.mean(aligned < 140) < 0.007
+        )
     corr = cv2.matchTemplate(search, patch, cv2.TM_CCOEFF_NORMED)
     _, score, _, (_, offset) = cv2.minMaxLoc(corr)
     if score < limit:
@@ -89,7 +139,7 @@ def matches(reference, current, layout, step, *, hover=False):
             chosen,
             0.86 if chosen else 0.80,
             (reference, current),
-        ):
+        ) and (chosen or not _same_red_glint(reference, current, b)):
             return False
     if step.kind == "hand":
         # A menu can appear between recognition and dispatch. Exclude the

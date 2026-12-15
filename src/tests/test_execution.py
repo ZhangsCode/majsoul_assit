@@ -89,9 +89,67 @@ class TestExecution(unittest.TestCase):
         self.refuse(r)
         self.t += TRANSITION_LIMIT
         self.refuse(r)
-        self.assertIn("接管", self.p.stop)
+        self.assertIsNone(self.p.pending)
+        self.assertIn("已操作", self.p.note)
+        self.assertEqual(self.stable(read(position(rivers=("5m", "", "", "")))).index, 3)
         self.p.reset()
         self.assertEqual(self.stable(r).index, 3)
+
+    def test_confirm_only_the_same_newly_selected_tile_once(self):
+        r = read(position())
+        raised = list(r.observation.layout.boxes)
+        x, y, w, h = raised[3]
+        raised[3] = (x, y - 45, w, h)
+        selected = layout(r, boxes=tuple(raised))
+        self.stable(r)
+        deadline = self.p.pending.started
+
+        def tick(frame, clear=True):
+            self.t += 0.3
+            return self.p.observe(frame, SIZE, self.t, pointer_clear=clear)
+
+        self.assertIsNone(tick(selected))
+        second = tick(selected)
+        self.assertTrue(second.confirm)
+        self.assertEqual(second.point, (581, 879))
+        self.p.sent(second, self.t + 0.12)
+        self.assertEqual(self.p.pending.started, deadline)
+        for _ in range(5):
+            self.assertIsNone(tick(selected))
+        for start, after, clear in (
+            (r, r, True),
+            (selected, selected, True),
+            (r, selected, False),
+            (r, layout(read(position(seat="N")), boxes=tuple(raised)), True),
+            (r, layout(read(position(rivers=("1p", "", "", ""))), boxes=tuple(raised)), True),
+            (r, layout(selected, enabled=(False,) * 14), True),
+            (r, layout(selected, enabled=(False,) + (True,) * 13), True),
+            (r, replace(selected, reply=dict(r.reply, tile="2m", indices=[0])), True),
+        ):
+            self.p.reset()
+            self.stable(start)
+            for _ in range(3):
+                self.assertIsNone(tick(after, clear))
+        self.p.reset()
+        self.stable(r)
+        self.t += 1.7
+        self.assertIsNone(tick(selected))
+        self.assertIsNone(tick(selected))
+
+        for interrupted in (layout(selected, scores=()), layout(selected, uncertain_controls=True)):
+            self.p.reset()
+            self.stable(r)
+            self.assertIsNone(tick(interrupted))
+            self.assertIsNone(tick(selected))
+            self.assertIsNone(tick(selected))
+
+        self.p.reset()
+        self.stable(r)
+        self.assertIsNone(tick(selected))
+        self.assertTrue(tick(selected).confirm)
+        self.p.cancel_offer("落点变化", invalidate_selection=True)
+        self.assertIsNone(tick(selected))
+        self.assertIsNone(tick(selected))
 
     def test_fail_closed_on_partial_or_unavailable(self):
         r = read(position())
@@ -210,7 +268,6 @@ class TestExecution(unittest.TestCase):
         self.refuse(locked)
         self.t += 6
         self.refuse(locked)
-        self.assertFalse(self.p.stop)
         self.assertIsNone(self.p.pending)
 
     def test_riichi_requires_real_wait_and_highlighted_tile(self):
@@ -283,6 +340,6 @@ class TestExecution(unittest.TestCase):
             self.refuse(r)
             self.t += 10
             self.refuse(r)
-            self.assertFalse(self.p.stop)
+            self.assertIsNotNone(self.p.pending)
         for h in ["19m19p19s12345677z", "1122m3344s5566p11z", "123406m678s555z22p"]:
             self.assertTrue(complete(unpack(h)), h)

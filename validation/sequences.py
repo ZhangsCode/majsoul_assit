@@ -99,7 +99,12 @@ def check_hover():
         assert target is not None, (code, planner.note)
         for tint in (True, False):
             test = move(image, *layout.boxes[3], pink=tint)
-            assert matches(image, test, layout, target, hover=True), (code, tint)
+            item = dict(view_data(result), boxes=layout.boxes)
+            # Windows composites the overlay AFTER the game raises a tile.
+            # Moving a crop of an already annotated screenshot erases this bug.
+            before = render(image, item)
+            after = render(test, item)
+            assert matches(before, after, layout, target, hover=True), (code, tint)
             if code not in substitutions:
                 continue
             for other, changed in images.items():
@@ -186,7 +191,7 @@ def check_sequence(pipe, profile, width, case, steps):
                 display = player.process(rect, result, stamp, live)
                 item = view_data(display)
                 if item.get("ok"):
-                    item["autoNote"] = "自动 · " + player.planner.note + "   F8 停止"
+                    item["autoNote"] = "自动 · " + player.planner.note + "   F8 关闭"
                     live = render(raw, item)
                 else:
                     live = raw
@@ -200,7 +205,7 @@ def check_sequence(pipe, profile, width, case, steps):
                         step,
                     )
                     if step.kind == "hand":
-                        live = move(live, *step.box, rise=int(live.shape[0] * 0.042))
+                        live = render(move(raw, *step.box, rise=int(live.shape[0] * 0.045)), item)
                     now += 0.1
                     player.timer.stop()
                     player._commit()

@@ -73,7 +73,20 @@ def _match(tile, turns=(0,)):
     first, second = np.argsort(-ranked)[:2]
     # Small gaps, especially for 1/2/3 man, deserve extra attention.
     confidence = min(float(ranked[first]), 0.54 + 3 * float(ranked[first] - ranked[second]))
-    return ids[first], round(confidence, 3)
+    name = ids[first]
+    if name in ("0m", "5m") and len(turns) == 1:
+        # A glint can erase the small red-five dot. Check the top numeral
+        # itself, not the red 萬 below, which both faces have in common.
+        half = tile[: tile.shape[0] // 2 - 3].astype(np.int16)
+        red = half[:, :, 2] - half[:, :, 1]
+        ink = half[:, :, 1] < 120
+        if np.mean(ink & (red > 66)) > 0.055 and np.mean(ink & (red < 35)) < 0.018:
+            name = "0m"
+        elif (
+            name == "0m" and np.mean(ink & (red < 24)) > 0.07 and np.mean(ink & (red > 52)) < 0.014
+        ):
+            name = "5m"
+    return name, round(confidence, 3)
 
 
 def _man_digit(face):
@@ -134,6 +147,29 @@ def _check_man(face, name, score):
     margin = 0.18 if label != name else 0.13
     if sims[first] >= 0.70 and sims[first] - sims[second] >= margin:
         return label, round(float(sims[first]), 3)
+    return name, score
+
+
+def _check_bamboo(face, name, score):
+    """A dark side bevel can make a thin two look like two columns of bamboo."""
+    if name not in ("2s", "4s") or score >= 0.74:
+        return name, score
+    b, g, r = cv2.split(face.astype(np.int16))
+    green = (g - r > 15) & (g - b > 4) & (g < 210)
+    if not 0.09 < green.mean() < 0.26 or min(t.mean() for t in np.array_split(green, 4)) < 0.07:
+        return name, score
+    # The two pips occupy one narrow column. Check width before cropping
+    # so a real four or a partially clipped column cannot be reduced to two.
+    x = np.nonzero(green)[1]
+    left, right = np.percentile(x, (1, 99))
+    width = face.shape[1]
+    if not (0.13 * width < left < right < 0.86 * width and right - left < 0.34 * width):
+        return name, score
+    edge = round(0.13 * width)
+    trimmed, q = _match(face[:, edge:-edge])
+    ink, s = _match(np.where(green[:, :, None], face, 220).astype(np.uint8))
+    if trimmed == ink == "2s" and min(q, s) > max(score, 0.50):
+        return "2s", min(q, s)
     return name, score
 
 

@@ -49,5 +49,47 @@
       "actions": ["碰", "过"], "last": {"seat": 2, "tile": "2m"}
     },
     "advice": {"action": "过", "indices": [], "source": "对家打二万"}
+  },
+  "right-added-kan": {
+    "board": {
+      "hand": "24089m5678p2224s", "melds": [], "round": "E", "seat": "S", "dora": "0s",
+      "calls": ["", "5555z", "", ""], "warnings": [],
+      "rivers": ["1s6z9p1z1m", "9m4z1m1s4m", "6z145m1p", "4z2m8p169m"],
+      "actions": [], "last": null
+    },
+    "advice": {"action": "等待", "indices": [], "doraNames": ["六索"], "doraCount": 1}
+  },
+  "right-chi": {
+    "board": {
+      "hand": "135589p23467s55z", "melds": [], "round": "E", "seat": "E", "dora": "4s",
+      "calls": ["", "456m", "", ""], "warnings": [],
+      "actions": [], "last": null
+    },
+    "advice": {"action": "等待", "indices": [], "doraNames": ["五索"], "doraCount": 0}
+  },
+  "dim-4p": {
+    "board": {
+      "hand": "135589p23467s55z", "melds": [], "round": "E", "seat": "E", "dora": "4s",
+      "calls": ["", "456888m", "", ""], "warnings": [],
+      "actions": ["吃", "过"], "last": {"seat": 3, "tile": "4p"}
+    },
+    "advice": {"action": "过", "indices": [], "source": "上家打四筒"}
+  },
+  "bright-8s": {
+    "board": {
+      "hand": "48m116p12556678s", "melds": [], "round": "E", "seat": "W", "dora": "1z",
+      "calls": ["", "", "", ""], "warnings": [],
+      "actions": ["吃", "过"], "last": {"seat": 3, "tile": "8s"}
+    },
+    "advice": {"action": "过", "indices": [], "source": "上家打八索"}
+  },
+  "right-east": {
+    "board": {
+      "hand": "34s11222z", "melds": ["666z", "234p"], "round": "E", "seat": "S", "dora": "9p",
+      "calls": ["666z234p", "", "", "999m"], "warnings": [],
+      "rivers": ["8p27m8s55z4s", "43z2s1p51z", "341z9s", "2s4p691s"],
+      "actions": ["碰", "过"], "last": {"seat": 1, "tile": "1z"}
+    },
+    "advice": {"action": "过", "indices": [], "source": "下家打东", "shanten": 0, "kinds": 2, "total": 6, "reason": "已听牌，保留原听口"}
   }
 }

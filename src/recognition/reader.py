@@ -5,7 +5,29 @@ from core.contracts import SEATS, Board, Discard, Layout, Observation, unpack
 
 from .actions import Buttons
 from .table import recognize_frame
-from .tracking import Timeline, highlighted, valid_source
+from .tracking import Timeline, glow_evidence
+
+
+def _modal(frame):
+    """The game's dark dialog and gold button can leave all 13 tiles visible."""
+    height, width = frame.shape[:2]
+    s = min(height, width * 9 / 16)
+    x, y = width // 2, height // 2
+    dx, dy = round(s * 0.33), round(s * 0.121)
+    panel = frame[y - dy : y + dy : 4, x - dx : x + dx : 4].astype(np.int16)
+    if not panel.size:
+        return False
+    b, g, r = panel.transpose(2, 0, 1)
+    if np.mean((b < 93) & (g < 69) & (r < 65) & (b - r > 19)) < 0.76:
+        return False
+    bw = round(0.126 * s)
+    button = frame[y + round(0.121 * s) : y + round(0.17 * s) : 2, x - bw : x + bw : 2].astype(
+        np.int16
+    )
+    if not button.size:
+        return False
+    b, g, r = button.transpose(2, 0, 1)
+    return bool(np.mean((r > 170) & (r - g > 8) & (g - b > 65)) > 0.59)
 
 
 class TableReader:
@@ -21,6 +43,14 @@ class TableReader:
         self.buttons.close()
 
     def read(self, frame: np.ndarray, stamp: float) -> Observation:
+        if (
+            isinstance(frame, np.ndarray)
+            and frame.ndim == 3
+            and frame.shape[2] == 3
+            and _modal(frame)
+        ):
+            self.reset()
+            return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
         try:
             data = recognize_frame(frame)
         except ValueError:
@@ -48,15 +78,19 @@ class TableReader:
         else:
             marks = self.buttons.locate(frame, boxes)
             data["actions"] = list(marks)
-            change = self.timeline.update(data, stamp)
             active = set(marks)
-            if size == 13 and active.intersection({"吃", "碰", "杠", "荣和"}):
-                glow = highlighted(frame, data)
-                source = glow or change
-                if source and valid_source(hand, source["seat"], source["tile"], active):
+            calling = size == 13 and active.intersection({"吃", "碰", "杠", "荣和"})
+            glow, conflict = glow_evidence(frame, data) if calling else (None, False)
+            source = self.timeline.update(data, stamp, glow=glow, conflict=conflict)
+            if calling:
+                if source:
                     last = Discard(**source)
                 elif "荣和" not in active:
-                    status = f"没看清{SEATS[glow['seat']]}刚打的牌" if glow else "没看清谁刚出了牌"
+                    status = (
+                        "光圈与末张不一致，等待复核"
+                        if conflict
+                        else f"没看清{SEATS[glow['seat']]}刚打的牌" if glow else "没看清谁刚出了牌"
+                    )
             if active == {"过"}:
                 status = "操作待确认"
             if data["choices"]:

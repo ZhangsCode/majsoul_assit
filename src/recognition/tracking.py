@@ -2,33 +2,128 @@
 
 import cv2
 import numpy as np
-from core.contracts import unpack
+from core.contracts import Issue, unpack
+
+
+def _pointed_rim(im, box, scale):
+    """A dim side discard can straddle two faces. Require the tip AND two side rails."""
+    x, y, w, h = box
+    center = x + w / 2
+    left = max(0, round(center - 0.032 * scale))
+    top = max(0, round(y - 0.041 * scale))
+    cut = im[top : y - round(0.003 * scale), left : round(center + 0.032 * scale)]
+    if not cut.size:
+        return False
+    b, g, r = cv2.split(cut.astype(np.int16))
+    cyan = (g >= 108) & (g >= b - 29) & (g - r >= 27) & (b - r >= 11)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(cyan.astype(np.uint8), connectivity=8)
+    for index, (dx, dy, width, height, _) in enumerate(stats[1:], 1):
+        if not (
+            0.020 < width / scale < 0.036
+            and 0.009 < height / scale < 0.022
+            and 0.017 < (y - top - dy) / scale < 0.037
+            and abs(left + dx + width / 2 - center) < 0.012 * scale
+            and 1.35 < width / height < 2.55
+        ):
+            continue
+        triangle = labels[dy : dy + height, dx : dx + width] == index
+        base, middle, tip = (a.mean() for a in np.array_split(triangle, 3))
+        if not (base > 0.66 and base > middle > tip and tip < 0.46):
+            continue
+        # The light falls on the table below the printed face. Adjacent
+        # tiles often hide the top and bottom edges of this rectangle.
+        gap = max(3, round(0.016 * scale))
+        yy = y + round(0.41 * h)
+        patch = im[yy : y + h + round(0.018 * scale), x - gap : x + w + gap]
+        if not patch.size:
+            continue
+        b, g, r = cv2.split(patch.astype(np.int16))
+        lit = (g > 121) & (b > 96) & (g - r > 35) & (g - b > -21)
+        rails = (lit[:, :gap], lit[:, -gap:])
+        if all(
+            np.any(side, axis=1).mean() >= 0.53 and 0.055 < side.mean() < 0.87 for side in rails
+        ):
+            return True
+    return False
+
+
+def _rim_score(im, box, scale, neighbors=()):
+    """Score a glowing frame around, never the ink inside, a discard.
+
+    Adjacent tiles hide part of the halo. Two extended edges are enough,
+    whereas a nearby green effect or the arrow above a tile is insufficient.
+    """
+    x, y, w, h = box
+    gap = max(4, round(scale * 0.022))
+    x0, y0 = max(0, x - gap), max(0, y - gap)
+    area = im[y0 : y + h + gap, x0 : x + w + gap]
+    b, g, r = cv2.split(area)
+    bright = (g > 207) & (cv2.subtract(g, r) > 35) & (cv2.subtract(g, b) > 12)
+    # During the fade, the table shows through the cyan rim. Require the
+    # blue component too, so the olive-green tile base cannot cast a vote.
+    dim = (g > 135) & (b > 108) & (cv2.subtract(g, r) > 38) & (cv2.subtract(g, b) > 3)
+    mask = bright | dim
+    # In a narrow river, the border search can extend into the middle of
+    # a neighboring bamboo tile. Exclude its printed face, preserve the rim.
+    inset = max(1, round(0.003 * scale))
+    for nx, ny, nw, nh in neighbors:
+        if (nx, ny, nw, nh) == tuple(box):
+            continue
+        left, right = nx - x0 + inset, nx - x0 + nw - inset
+        upper, lower = ny - y0 + inset, ny - y0 + nh - inset
+        if right > 0 and lower > 0 and upper < mask.shape[0] and left < mask.shape[1]:
+            mask[max(0, upper) : lower, max(0, left) : right] = False
+    # A green table skin fills the background, whereas a lit frame is
+    # localized to the tile. Do not count the background as four edges.
+    pixels = np.count_nonzero(mask)
+    if pixels < w * h * 0.047 or pixels > mask.size * 0.45:
+        return 0.0
+    outside = np.r_[mask[0], mask[-1], mask[:, 0], mask[:, -1]]
+    if outside.mean() > 0.57:
+        return 0.0
+    x, y = x - x0, y - y0
+    k = max(1, round(scale * 0.003))
+    edges = (
+        mask[: y + k, x : x + w],
+        mask[y + h - k :, x : x + w],
+        mask[y : y + h, : x + k].T,
+        mask[y : y + h, x + w - k :].T,
+    )
+    coverage = sorted((np.any(edge, axis=0).mean() for edge in edges), reverse=True)
+    weight = sum(np.count_nonzero(edge) for edge in edges) / max(1, w * h)
+    if coverage[0] < 0.48 or coverage[1] < 0.23 or weight < 0.046:
+        return 0.0
+    return weight * (coverage[0] + coverage[1])
+
+
+def glow_evidence(im, d):
+    """Return (source, conflict). Never silently promote an earlier tile."""
+    candidates = []
+    s = (im.shape[1] * 0.5 - d["boxes"][0][0]) / 0.682
+    for seat in (1, 2, 3):
+        river = unpack(d["rivers"][seat])
+        rects = d["river_boxes"][seat]
+        for i, rect in enumerate(rects):
+            score = _rim_score(im, rect, s, rects)
+            if seat in (1, 3) and _pointed_rim(im, rect, s):
+                # A shared vertical glow illuminates the neighbor, but only
+                # the discard has the small downward triangle centered above.
+                score = max(score, 0.55)
+            if score:
+                candidates.append((score, seat, i, len(river) == len(rects)))
+    if not candidates:
+        return None, False
+    candidates.sort(reverse=True)
+    score, seat, pos, aligned = candidates[0]
+    if not aligned or pos != len(d["river_boxes"][seat]) - 1:
+        return None, True
+    if len(candidates) > 1 and candidates[1][0] > 0.54 * score:
+        return None, True
+    return dict(seat=seat, tile=unpack(d["rivers"][seat])[-1]), False
 
 
 def highlighted(im, d):
-    # Look for the green rectangle immediately around the latest exposed discard.
-    candidates = []
-    s = (im.shape[1] * 0.5 - d["boxes"][0][0]) / 0.682
-    for i in (1, 2, 3):
-        river = unpack(d["rivers"][i])
-        rects = d["river_boxes"][i]
-        if not river or len(rects) != len(river):
-            continue
-        x, y, w, h = rects[-1]
-        gap = max(4, round(s * 0.023))
-        crop = im[max(0, y - gap) : y + h + gap + 4, max(0, x - gap) : x + w + gap]
-        b, g, r = cv2.split(crop)
-        glow = (g > 207) & (cv2.subtract(g, r) > 35) & (cv2.subtract(g, b) > 12)
-        n = np.count_nonzero(glow) / max(1, w * h)
-        if n > 0.075:
-            candidates.append((n, i, river[-1]))
-    if not candidates:
-        return None
-    candidates.sort(reverse=True)
-    if len(candidates) > 1 and candidates[1][0] > 0.5 * candidates[0][0]:
-        return None
-    _, i, t = candidates[0]
-    return dict(seat=i, tile=t)
+    return glow_evidence(im, d)[0]
 
 
 def valid_source(hand, seat, code, actions):
@@ -57,10 +152,57 @@ class Timeline:
         self.previous = None
         self.last = None
         self.stamp = 0
+        self.observed_at = 0
+        self.offer = None
 
-    def update(self, data, stamp):
+    def update(self, data, stamp, *, glow=None, conflict=False):
+        """Keep evidence through a pulse only for the exact same action window."""
+        changed = self._changed(data, stamp)
+        actions = frozenset(data["actions"])
+        window = (
+            tuple(data["rivers"]),
+            data["hand"],
+            tuple(data["melds"]),
+            tuple(data.get("calls", ())),
+            data.get("round"),
+            data.get("seat"),
+            tuple(data.get("riichi", ())),
+            data.get("dora"),
+            actions,
+        )
+        if self.offer != window:
+            self.last = None
+        self.offer = window
+        if (
+            conflict
+            or (glow and changed and glow != changed)
+            or not actions.intersection(("吃", "碰", "杠", "荣和"))
+        ):
+            self.last = None
+            return None
+        fresh = glow or changed
+        if fresh:
+            self.last = fresh.copy()
+            self.observed_at = stamp
+        if not self.last or not 0 <= stamp - self.observed_at <= 1.45:
+            self.last = None
+            return None
+        seat, tile = self.last["seat"], self.last["tile"]
+        river = unpack(data["rivers"][seat])
+        if river[-1:] != [tile] or not valid_source(unpack(data["hand"]), seat, tile, actions):
+            self.last = None
+            return None
+        issues = (Issue(**w) if isinstance(w, dict) else w for w in data.get("warnings", ()))
+        if any(
+            w.kind == "river" and w.seat == seat and (not w.indices or len(river) - 1 in w.indices)
+            for w in issues
+        ):
+            self.last = None
+            return None
+        return self.last.copy()
+
+    def _changed(self, data, stamp):
         rivers = [unpack(v) for v in data["rivers"]]
-        hand = unpack(data["hand"])
         prev = self.previous
         self.previous = (
             rivers,
@@ -88,9 +230,5 @@ class Timeline:
                 self.last = None
                 return None
             i = change[-1]
-            self.last = dict(seat=i, tile=rivers[i][-1])
-        if not self.last or not set(data["actions"]).intersection(("吃", "碰", "杠", "荣和")):
-            return None
-        if not valid_source(hand, self.last["seat"], self.last["tile"], data["actions"]):
-            return None
-        return self.last.copy()
+            return dict(seat=i, tile=rivers[i][-1])
+        return None

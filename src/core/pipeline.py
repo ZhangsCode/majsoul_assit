@@ -16,7 +16,7 @@ class Pipeline:
     def process(self, frame, stamp: float) -> Analysis:
         try:
             obs = self.reader.read(frame, stamp)
-            if obs.status or obs.board is None:
+            if obs.modal or obs.status or obs.board is None:
                 return unavailable(obs, obs.status or "等待清晰牌桌")
             validate_observation(obs, frame.shape[1], frame.shape[0])
         except Exception as exc:

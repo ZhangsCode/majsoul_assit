@@ -99,12 +99,12 @@ class Panel(QWidget):
         auto_layout.setSpacing(4)
         mode = QHBoxLayout()
         self.auto = QCheckBox("自动打牌")
-        self.auto.setToolTip("启用后会移动鼠标并点击雀魂牌桌。按 F8 或切出游戏可关闭。")
+        self.auto.setToolTip("按 F8 开关自动打牌。切出时不点击，回到雀魂后自动继续。")
         self.auto.toggled.connect(self.autoChanged.emit)
         mode.addWidget(self.auto)
         mode.addStretch()
-        mode.addWidget(label("F8  停止", "key"))
-        self.mode_note = label("开启后会移动鼠标并点击牌桌，切出游戏即关闭。", wrap=True)
+        mode.addWidget(label("F8  开关", "key"))
+        self.mode_note = label("F8 开启或关闭。切出暂停点击，切回后自动继续。", wrap=True)
         auto_layout.addLayout(mode)
         auto_layout.addWidget(self.mode_note)
         layout.addWidget(self.controls)
@@ -164,7 +164,6 @@ class Panel(QWidget):
         self.adjustSize()
 
     def _pause(self, paused):
-        self.auto.setEnabled(not paused)
         self.toggle.setText("继续提示" if paused else "暂停提示")
         self.pauseChanged.emit(paused)
 
@@ -174,7 +173,7 @@ class Panel(QWidget):
             self.stopped_at = time.monotonic()
             self.last_action = ""
         self.active = active
-        self.indicator = ("自动 · " + note + "   F8 停止") if active else "已手动 · " + note
+        self.indicator = ("自动 · " + note + "   F8 关闭") if active else "仅提示 · " + note
         self.mode_note.setText(note)
         if self.auto.isChecked() != active:
             self.auto.blockSignals(True)
@@ -232,7 +231,14 @@ class Panel(QWidget):
             message = item["message"]
             self.title.setText(message)
             self.note.setText("本帧没有可用的操作建议。")
-            if visible or self.idle.isChecked() and (item.get("round") or item.get("seat")):
+            obs = result.observation
+            needs_input = obs.modal or bool(obs.board and obs.board.actions)
+            if (
+                visible
+                or needs_input
+                or self.idle.isChecked()
+                and (item.get("round") or item.get("seat"))
+            ):
                 status = dict(item, ok=True, action="状态", indices=[], marks={}, boxes=[])
                 self.markers.present(rect, status, False, False)
             else:

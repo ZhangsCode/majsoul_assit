@@ -14,7 +14,11 @@ def bright_face(frame, box):
     sample = frame[y + h // 12 : y + h - h // 12 : 2, x + w // 12 : x + w - w // 12 : 2]
     if sample.size == 0:
         return False
-    return bool(np.mean(np.min(sample, axis=2) >= 160) > 0.29)
+    paper = np.min(sample, axis=2)
+    # A moving white reflection can cover a third of a disabled red five.
+    # Require some normal paper, not only blown-out highlight pixels.
+    shaded = (paper >= 107) & (paper < 149) & (np.ptp(sample, axis=2) < 16)
+    return bool(np.mean(paper >= 160) > 0.29 and np.mean(shaded) < 0.26)
 
 
 def read_choices(im, boxes, hand, scale):

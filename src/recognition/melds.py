@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 from core.contracts import Issue
 
+from .grid import side_cells, side_lane
 from .tiles import _match, _normal, _orient
 
 
@@ -89,7 +90,8 @@ def _restore_closed_kans(im, rows, scale, warnings):
     return expanded, flags
 
 
-def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None):
+def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_boxes=None):
+    boxes = side_cells(im, boxes, scale, top)
     center = im.shape[1] / 2
     candidates = [[], [], [], []]
     own_right = max(b[0] + b[2] for b in hand_boxes)
@@ -145,11 +147,11 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None):
             seat, axis, shear = 2, x, 0.44 * u
             sideways = w / h > 1.32
             expected = 0.025 if sideways else 0.032
-        elif 0.46 < u < 0.88 and 0.02 < v < 0.55 and 0.042 < a < 0.10 and 0.016 < b < 0.078:
+        elif 0.46 < u < 0.88 and side_lane(u, v) and 0.039 < a < 0.10 and 0.016 < b < 0.078:
             seat, axis, shear = 1, y, 0.54 * u
             sideways = a < 0.055 + 0.035 * v and b / a > 0.59
             expected = (0.023 + v * 0.030) * (1.31 if sideways else 1)
-        elif -0.88 < u < -0.47 and 0.31 < v < 0.95 and 0.048 < a < 0.115 and 0.03 < b < 0.092:
+        elif -0.88 < u < -0.47 and side_lane(u, v) and 0.048 < a < 0.115 and 0.03 < b < 0.092:
             seat, axis, shear = 3, y, 0.4 * u
             sideways = a < 0.055 + 0.04 * v and b / a > 0.64
             expected = (0.021 + v * 0.034) * (1.3 if sideways else 1)
@@ -241,6 +243,7 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None):
             result.append([])
             warnings.append(Issue("meld", seat))
             continue
+        visible_boxes = [r[3] for r in rows]
         if seat == 0:
             rows, closed_faces = _restore_closed_kans(im, rows, scale, warnings)
         else:
@@ -267,13 +270,18 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None):
             pos = -1 if seat == 1 else 0
             neighbor = -2 if seat == 1 else 1
             if rows[pos][2] < 0.50 and abs(rows[pos][0] - rows[neighbor][0]) > 0.10 * scale:
-                groups = _partition(tiles[:-1] if seat == 1 else tiles[1:])
+                rows = rows[:-1] if seat == 1 else rows[1:]
+                visible_boxes.pop(pos)
+                groups = _partition([r[1] for r in rows])
         if not groups:
             if len(rows) >= 2:
                 warnings.append(Issue("meld", seat))
             result.append([])
         else:
             result.append(groups)
+            if face_boxes is not None:
+                # Annotate only measured faces. Hidden kan caps have no face box.
+                face_boxes[seat] = visible_boxes
             if not seat and concealed is not None:
                 concealed.extend(len(g) == 4 and _normal(g[0]) in closed_faces for g in groups)
             if min(r[2] for r in rows) < 0.49:

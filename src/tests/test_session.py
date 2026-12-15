@@ -8,6 +8,7 @@ from concurrent.futures import Future
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 from desktop.session import Session
+from core.contracts import Analysis, Board, Observation
 from presentation.panel import Panel
 from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QComboBox, QPushButton
@@ -169,3 +170,54 @@ class TestSession(unittest.TestCase):
         self.s.finish((self.s.epoch, self.now - 2, self.rect, f))
         self.s.finish((self.s.epoch, self.now, (100, 0, 0, 640, 400), f))
         self.assertFalse(self.view.items)
+
+    def test_missed_pulse_resamples_and_switch_cancels(self):
+        self.s.review()
+        f = Future()
+        b = Board("235567m444p2347s", actions=("吃", "过"))
+        f.set_result(Analysis(Observation(b), {"ok": False, "message": "没看清谁刚出了牌"}))
+        self.s.finish((self.s.epoch, self.now, self.rect, f))
+        self.assertTrue(self.s.retry.isActive())
+        self.assertLess(self.s.retry.interval(), 300)
+        self.rect = None
+        self.s.review()
+        self.assertFalse(self.s.retry.isActive())
+
+    def test_modal_cancels_legacy_controller_without_hold(self):
+        player = StubController()
+        self.s.player = player
+        self.s.review()
+        self.s.set_automatic(True)
+        f = Future()
+        f.set_result(Analysis(Observation(status="blocked", modal=True), {"ok": False}))
+        self.s.finish((self.s.epoch, self.now, self.rect, f, self.s.grab(self.rect)))
+        self.assertFalse(player.active)
+        self.assertFalse(player.events)
+
+    def test_mode_survives_modal_stale_frame_black_screen_and_failed_analysis(self):
+        player = StubController()
+        held = []
+        player.hold = lambda why, context_lost: held.append((why, context_lost))
+        self.s.player = player
+        self.s.review()
+        self.s.set_automatic(True)
+        f = Future()
+        f.set_result(Analysis(Observation(status="blocked", modal=True), {"ok": False}))
+        pic = self.s.grab(self.rect)
+        self.s.finish((self.s.epoch, self.now, self.rect, f, pic))
+        self.s.finish((self.s.epoch, self.now - 3, self.rect, f, pic))
+        f = Future()
+        f.set_exception(ValueError())
+        self.s.finish((self.s.epoch, self.now, self.rect, f, pic))
+        self.s.grab = lambda r: np.zeros_like(pic)
+        self.s.sample()
+        self.assertEqual(len(held), 4)
+        self.assertTrue(all(lost for _, lost in held))
+        self.assertTrue(player.active)
+        self.assertFalse(player.events)
+        f = Future()
+        f.set_result("recovered")
+        self.s.finish((self.s.epoch, self.now, self.rect, f, pic))
+        self.assertEqual(len(player.events), 1)
+        self.s.close()
+        self.assertFalse(player.active)

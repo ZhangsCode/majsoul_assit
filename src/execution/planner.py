@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass, replace
+from statistics import median
 
 from core.contracts import Analysis, Board, Box, unpack
 
@@ -21,6 +22,8 @@ from .guards import (
 CONFIRM_MIN = 0.14
 CONFIRM_MAX = 1.05
 TRANSITION_LIMIT = 4.5
+SELECT_MIN = 0.16
+SELECT_MAX = 1.65
 
 
 def group_keys(board):
@@ -89,6 +92,8 @@ class Step:
     box: Box
     label: str
     index: int | None = None
+    confirm: bool = False
+    selection_state: tuple = ()
 
     @property
     def point(self):
@@ -102,6 +107,8 @@ class Step:
         b = m.before
         return (
             self.kind,
+            self.confirm,
+            self.selection_state,
             self.label,
             self.index,
             m.action,
@@ -126,6 +133,7 @@ class Step:
 class Pending:
     step: Step
     started: float
+    can_confirm: bool = False
 
 
 class Planner:
@@ -138,21 +146,87 @@ class Planner:
         self.offered = None
         self.current = None
         self.last_sent = None
-        self.stop = ""
         self.note = "等待清晰牌桌"
 
-    def cancel_offer(self, note):
+    def interrupt(self, note, *, uncertain=None):
+        """Forget a stale sequence but remember the last possibly submitted event."""
+        if uncertain is not None:
+            self.last_sent = self._event(uncertain)
+        self.pending = None
+        self.cancel_offer(note)
+
+    def cancel_offer(self, note, *, invalidate_selection=False):
+        if invalidate_selection and self.pending:
+            self.pending.can_confirm = False
         self.previous = None
         self.offered = None
         self.current = None
         self.note = note
 
     def sent(self, step: Step, now: float):
-        if step is not self.offered or self.stop:
+        if step is not self.offered:
             raise ValueError("点击已失效")
-        self.pending = Pending(step, now)
+        if step.confirm:
+            if (
+                not self.pending
+                or not self.pending.can_confirm
+                or self.pending.step.move != step.move
+            ):
+                raise ValueError("选牌已失效")
+            # Preserve the first press deadline and permanently consume the token.
+            self.pending.can_confirm = False
+        else:
+            self.pending = Pending(step, now, step.kind == "hand")
         self.last_sent = self._event(step)
-        self.cancel_offer("已点" + step.label + "，等待牌面变化")
+        note = "已确认出牌，等待读回" if step.confirm else "已点" + step.label + "，等待牌面变化"
+        self.cancel_offer(note)
+
+    @staticmethod
+    def _selection_state(result, lay):
+        # The engine can prefer a different copy after a riichi/call menu.
+        # Keep its exact advice and the legal tiles for the original press.
+        return (lay.enabled, result.reply.get("tile"), tuple(result.reply.get("indices", ())))
+
+    def _selection(self, result, b, lay, stamp, clear):
+        """Only a newly raised tile that persists *off hover* permits a second press."""
+        p = self.pending
+        if not p or not p.can_confirm:
+            return None
+        old = p.step
+        i, move = old.index, old.move
+        age = stamp - p.started
+        if age < SELECT_MIN:
+            return None
+        if (
+            not clear
+            or age > SELECT_MAX
+            or move.before != b
+            or b.size != 14
+            or b.actions
+            or b.riichi[0]
+            or lay.choices
+            or not result.reply.get("ok")
+            or result.reply.get("action") != "打"
+            or old.selection_state != self._selection_state(result, lay)
+        ):
+            p.can_confirm = False
+            return None
+        box = hand_target(lay, i)
+        x, y, w, h = box
+        ox, oy, ow, oh = old.box
+        # Two cards can remain after four melds, so use the other tiles as the baseline.
+        rest = [r[1] for j, r in enumerate(lay.boxes) if j != i]
+        if (
+            not rest
+            or max(rest) - min(rest) > oh * 0.09
+            or abs(median(rest) - oy) > oh * 0.065
+            or not 0.21 * oh < oy - y < 0.43 * oh
+            or max(abs(x - ox), abs(w - ow), abs(h - oh)) > max(2, 0.055 * ow)
+            or unpack(b.hand)[i] != move.tile
+        ):
+            p.can_confirm = False
+            return None
+        return replace(old, box=box, confirm=True)
 
     @staticmethod
     def _event(step):
@@ -255,29 +329,34 @@ class Planner:
         self.pending = None
         return self._ordinary(result, b, lay)
 
-    def observe(self, result: Analysis, size, stamp: float):
+    def observe(self, result: Analysis, size, stamp: float, *, pointer_clear=False):
         """Offer at most one step after two fresh, agreeing, distinct frames."""
-        if self.stop:
-            return None
         if self.pending:
             age = stamp - self.pending.started
             if age < 0:
-                self.cancel_offer("等待新画面")
+                self.cancel_offer("等待新画面", invalidate_selection=True)
                 return None
             if age > TRANSITION_LIMIT and self.pending.step.move.action not in WINS:
-                self.stop = "没确认上一步，请手动接管"
-                self.cancel_offer(self.stop)
-                return None
+                self.interrupt("上一步未确认，复核当前牌桌")
         width, height = size
         try:
             b, lay = table(result, width, height)
-            step = self._next(result, b, lay, width, height)
-            need(self._event(step) != self.last_sent, "已操作，等待新回合")
+            step = self._selection(result, b, lay, stamp, pointer_clear)
+            if step is None:
+                step = self._next(result, b, lay, width, height)
+                need(self._event(step) != self.last_sent, "已操作，等待新回合")
+                if step.kind == "hand":
+                    step = replace(step, selection_state=self._selection_state(result, lay))
         except Wait as e:
-            self.cancel_offer(str(e))
+            self.cancel_offer(
+                str(e),
+                invalidate_selection=bool(
+                    self.pending and stamp - self.pending.started >= SELECT_MIN
+                ),
+            )
             return None
         except (ValueError, TypeError, IndexError, KeyError, AttributeError):
-            self.cancel_offer("本帧未通过校验")
+            self.cancel_offer("本帧未通过校验", invalidate_selection=True)
             return None
         self.current = step
         key = (
@@ -304,10 +383,10 @@ class Planner:
             ):
                 self.offered = step
                 self.previous = None
-                self.note = "正在核对落点"
+                self.note = "确认已选手牌" if step.confirm else "正在核对落点"
                 return step
         self.offered = None
-        self.note = "复核" + step.label
+        self.note = "复核选中状态" if step.confirm else "复核" + step.label
         return None
 
     def preview(self, result):

@@ -4,9 +4,33 @@ import argparse
 import ctypes
 import os
 import sys
+import time
 from pathlib import Path
 
 from core import APP_NAME
+
+
+def trace_actions(player):
+    """Opt-in, bounded troubleshooting. No frames, hand contents, names or coordinates."""
+    path = Path(__file__).resolve().parents[1] / "local" / "actions.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    start = time.monotonic()
+    previous = None
+    path.write_text("0.00  仅记录控制状态变化，15 分钟后停止记录。\n", encoding="utf-8")
+
+    def record(active, note):
+        nonlocal previous
+        elapsed = time.monotonic() - start
+        if elapsed >= 900 or (active, note) == previous:
+            return
+        previous = (active, note)
+        try:
+            with path.open("a", encoding="utf-8") as output:
+                output.write(f"{elapsed:.2f}  {'自动' if active else '手动'}  {note}\n")
+        except OSError:
+            pass
+
+    player.changed.connect(record)
 
 
 def build_pipeline(config):
@@ -26,6 +50,11 @@ def run():
     )
     args.add_argument("--minimized", action="store_true", help="最小化到任务栏")
     args.add_argument("--engine", help="临时选用 engines.json 中的一个引擎")
+    args.add_argument(
+        "--trace-actions",
+        action="store_true",
+        help="将 15 分钟内的控制状态变化记录到 local/actions.log",
+    )
     options = args.parse_args()
     try:
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -54,7 +83,10 @@ def run():
     try:
         config = load_config(options.engine)
         panel = Panel(config.label)
-        player = Autoplay(WindowsPointer())
+        pointer = WindowsPointer()
+        player = Autoplay(pointer)
+        if options.trace_actions:
+            trace_actions(player)
         session = Session(build_pipeline(config), panel, player=player)
         panel.autoChanged.connect(session.set_automatic)
         player.changed.connect(panel.automatic)
@@ -62,6 +94,9 @@ def run():
         panel.pauseChanged.connect(session.set_paused)
         panel.closing.connect(session.close)
         app.aboutToQuit.connect(session.close)
+        app.aboutToQuit.connect(pointer.hotkey.close)
+        if not pointer.hotkey.bind(session.toggle_automatic):
+            panel.automatic(False, "F8 已被占用。释放后可勾选自动打牌重试。")
         if options.minimized or foreground():
             panel.setAttribute(Qt.WA_ShowWithoutActivating, True)
             panel.showMinimized()

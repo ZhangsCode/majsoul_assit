@@ -78,7 +78,8 @@ function respond(s) {
   if (!['吃','碰','杠'].some(x=>allowed.has(x))) return fail('未识别鸣牌按钮');
   if (s.riichi?.[0] || allowed.has('荣和') || allowed.has('自摸')) return fail('请确认和牌状态');
   const warnings=s.warnings || [];
-  if (warnings.some(w=>w.kind==='hand' || w.kind==='count' || (w.kind==='meld' && w.seat===0)))
+  if (warnings.some(w=>w.kind==='count')) return fail('同一牌面超过四张，正在复核');
+  if (warnings.some(w=>w.kind==='hand' || (w.kind==='meld' && w.seat===0)))
     return fail('请核对手牌和副露');
   const hand=parse(s.hand), melds=s.melds??[];
   if (!Array.isArray(melds) || hand.length+3*melds.length!==13 || melds.length>=4) return fail('请核对鸣牌前张数');

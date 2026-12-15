@@ -1,4 +1,4 @@
-"""Qt coordinator: bind one foreground client and recheck just before a press."""
+"""Qt control: user-selected mode is independent of each click's validity."""
 
 import time
 
@@ -11,9 +11,8 @@ from .capture import capture, foreground
 
 AIM_MS = 95
 RESTORE_MS = 85
-ARM_LIMIT = 45
 PRESS_AGE = 0.68
-SAMPLE_MS = 325
+SAMPLE_MS = 225
 
 
 class Autoplay(QObject):
@@ -28,8 +27,6 @@ class Autoplay(QObject):
         self.clock = clock
         self.active = False
         self.bound = None
-        self.started = 0
-        self.focused = self.last_table = 0
         self.request = None
         self.planner = Planner()
         self.timer = QTimer(self)
@@ -51,85 +48,106 @@ class Autoplay(QObject):
             if not self.pointer.arm():
                 self.stop("F8 已被占用，未开启自动打牌")
                 return
-            self.active = True
-            self.started = self.clock()
-            self.changed.emit(True, "请在 45 秒内切回雀魂")
+        except Exception:
+            self.stop("F8 不可用，未开启自动打牌")
+            return
+        self.active = True
+        self.changed.emit(True, "等待雀魂回到前台")
+        try:
             self.review(self.locate())
         except Exception:
-            self.stop("急停键不可用，未开启自动打牌")
+            self.hold("等待重新定位雀魂")
 
-    def stop(self, reason="已切回手动"):
+    def _cancel_timers(self):
         self.timer.stop()
         self.return_timer.stop()
+        self.request = None
+
+    def stop(self, reason="已切回手动"):
+        """Explicit off or application shutdown. Transient events use hold()."""
+        self._cancel_timers()
         self.active = False
-        self.bound = self.request = None
+        self.bound = None
         self.planner.reset()
         try:
             self.pointer.disarm()
         finally:
             self.changed.emit(False, reason)
 
+    def hold(self, reason, *, context_lost=False, uncertain=None):
+        """Drop all coordinates now. Resume only through two fresh observations."""
+        if not self.active:
+            return
+        self._cancel_timers()
+        try:
+            self.pointer.restore()
+        except Exception:
+            reason = "等待鼠标状态恢复"
+        if context_lost or uncertain is not None:
+            self.planner.interrupt(reason, uncertain=uncertain)
+        else:
+            self.planner.cancel_offer(reason, invalidate_selection=True)
+        self.changed.emit(True, reason)
+
     def review(self, rect):
         if not self.active:
             return
-        try:
-            now = self.clock()
-            # Permit a mouse click whose purpose is to bring the game to front.
-            # All checks are unconditional at aim time and again at press time.
-            manual = self.bound is not None and now - self.focused > 0.38
-            if self.pointer.interrupted(mouse=manual):
-                self.stop("已接管，自动打牌关闭")
-            elif self.bound is not None and self.bound != rect:
-                self.stop("窗口已切换或移动，自动打牌关闭")
-            elif self.bound is None and now - self.started > ARM_LIMIT:
-                self.stop("等待超时，自动打牌关闭")
-            elif rect is not None and self.bound is None:
-                self.bound = rect
-                self.focused = self.last_table = now
-                self.changed.emit(True, "等待清晰牌桌")
-            elif self.bound and now - self.last_table > ARM_LIMIT:
-                self.stop("未找到牌桌，自动打牌关闭")
-        except Exception:
-            self.stop("无法确认鼠标状态，已停止")
+        if rect != self.bound:
+            self.bound = rect
+            note = "等待雀魂回到前台" if rect is None else "复核当前牌桌"
+            self.hold(note, context_lost=True)
+        elif self.busy:
+            try:
+                if self.pointer.interrupted():
+                    self.hold("等待鼠标松开")
+            except Exception:
+                self.hold("等待鼠标状态恢复")
 
     def _check(self, rect, stamp):
-        self.review(self.locate())
-        return self.active and self.bound == rect and 0 <= self.clock() - stamp <= PRESS_AGE
+        return (
+            self.active
+            and rect is not None
+            and self.bound == rect == self.locate()
+            and not self.pointer.interrupted()
+            and 0 <= self.clock() - stamp <= PRESS_AGE
+        )
 
     def process(self, rect, result, stamp, frame):
         if not self.active or self.busy:
             return result
         try:
+            self.review(self.locate())
+            if self.bound != rect:
+                return result
             if not self._check(rect, stamp):
-                if self.active:
-                    self.planner.cancel_offer("画面过期，等待重读")
-                    self.changed.emit(True, self.planner.note)
+                self.hold("等待新画面和可用鼠标")
                 return result
-            b = result.observation.board
-            if b and b.round and b.seat and b.size in (13, 14):
-                self.last_table = stamp
-            step = self.planner.observe(result, rect[-2:], stamp)
-            if self.planner.stop:
-                self.stop(self.planner.stop)
+            if result.observation.modal:
+                self.hold("等待弹窗关闭", context_lost=True)
                 return result
+            pending = self.planner.pending
+            clear = getattr(self.pointer, "clear_of_hand", None)
+            can_check = bool(pending and pending.can_confirm and clear and clear(rect))
+            step = self.planner.observe(result, rect[-2:], stamp, pointer_clear=can_check)
             self.changed.emit(True, self.planner.note)
             if step is None:
                 return self.planner.preview(result)
             layout = result.observation.layout
             if not matches(frame, self.grab(rect), layout, step) or not self._check(rect, stamp):
-                if self.active:
-                    self.planner.cancel_offer("牌面有变化，重新核对")
-                    self.changed.emit(True, self.planner.note)
+                self.hold("牌面有变化，重新核对")
+                return result
+            if step.confirm and not clear(rect):
+                self.hold("鼠标已移动，复核当前选择")
                 return result
             if not self.pointer.aim(rect, step.point):
-                self.stop("落点受阻，自动打牌关闭")
+                self.hold("等待落点可用")
                 return result
             display = self.planner.preview(result)
             self.request = (rect, stamp, frame, layout, display, step)
             self.timer.start(AIM_MS)
             return display
         except Exception:
-            self.stop("执行校验异常，已停止")
+            self.hold("校验未完成，下一帧重试")
             return result
 
     def _commit(self):
@@ -137,30 +155,31 @@ class Autoplay(QObject):
             return
         rect, stamp, frame, layout, display, step = self.request
         self.request = None
+        sending = False
         try:
             if not (
                 self._check(rect, stamp)
-                and matches(frame, self.grab(rect), layout, step, hover=True)
+                and matches(frame, self.grab(rect), layout, step, hover=not step.confirm)
                 and self._check(rect, stamp)
             ):
-                if self.active:
-                    self.pointer.restore()
-                    self.planner.cancel_offer("落点有变化，重新核对")
-                    self.changed.emit(True, self.planner.note)
+                self.hold("落点有变化，重新核对")
                 return
+            sending = True
             if not self.pointer.click(rect, step.point):
-                self.stop("鼠标或窗口有变化，自动打牌关闭")
+                self.hold("鼠标或窗口有变化，重新定位")
                 return
             self.planner.sent(step, self.clock())
-            self.clicked.emit(step.label, display)
+            if not step.confirm:
+                self.clicked.emit(step.label, display)
             self.changed.emit(True, self.planner.note)
             self.return_timer.start(RESTORE_MS)
         except Exception:
-            self.stop("点击未确认，请手动接管")
+            # A down event may have reached Windows. Never retry an uncertain press.
+            self.hold("复核操作结果", uncertain=step if sending else None)
 
     def _return(self):
         try:
             if self.active:
                 self.pointer.restore()
         except Exception:
-            self.stop("鼠标状态异常，已停止")
+            self.hold("等待鼠标状态恢复")

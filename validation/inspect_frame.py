@@ -18,9 +18,12 @@ ROOT = DATA.parent / "src"
 sys.path.insert(0, str(ROOT))
 
 from core.validation import validate_observation
+from core.contracts import SEATS, unpack
 from decision.engine import load_config
 from overlay import build_pipeline
+from presentation.text import tile_name
 from recognition.reader import TableReader
+from recognition.table import recognize_frame
 
 
 def analyze(name, *, state_only=False, engine=None):
@@ -76,6 +79,64 @@ def preview(path, image, result):
     app.quit()
 
 
+def grid_preview(path, image, state):
+    """Draw the raw measurements independently of the live click-through overlay."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    if not state:
+        raise ValueError("未定位到牌桌")
+    data = recognize_frame(image)
+    header = 68
+    canvas = Image.new("RGB", (image.shape[1], image.shape[0] + header), "#0c2830")
+    canvas.paste(Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)), (0, header))
+    drawing = ImageDraw.Draw(canvas)
+    fonts = Path(os.environ["WINDIR"]) / "Fonts"
+    font = ImageFont.truetype(str(fonts / "msyh.ttc"), 24)
+    code_font = ImageFont.truetype(str(fonts / "consolab.ttf"), 21)
+    hand, river, meld, last = "#72ffcf", "#87cfff", "#f3a8ff", "#ffce55"
+
+    def outline(rect, color, width=2):
+        x, y, w, h = rect
+        drawing.rectangle(
+            (x, y + header, x + w - 1, y + header + h - 1), outline=color, width=width
+        )
+
+    source = state["last"]
+    for seat, boxes in enumerate(data["river_boxes"]):
+        for rect in boxes:
+            outline(rect, river)
+        if source and source["seat"] == seat and boxes:
+            outline(boxes[-1], last, 4)
+    for boxes in data["meld_boxes"]:
+        for rect in boxes:
+            outline(rect, meld)
+    for rect, code in zip(data["boxes"], unpack(data["hand"])):
+        outline(rect, hand)
+        x, y, w, _ = rect
+        drawing.text(
+            (x + w // 2, y + header - 13),
+            code,
+            fill=hand,
+            font=code_font,
+            anchor="mm",
+            stroke_width=2,
+            stroke_fill="#0c2830",
+        )
+    label = SEATS[source["seat"]] + "打" + tile_name(source["tile"]) if source else "无已确认来牌"
+    legend = [
+        (34, "majsoul_assit   /   离线识别", "white"),
+        (435, f"手牌  {len(data['boxes'])} 张", hand),
+        (738, "牌河  " + " · ".join(str(len(b)) for b in data["river_boxes"]), river),
+        (1190, f"副露正面  {sum(map(len,data['meld_boxes']))} 张", meld),
+        (1560, label, last),
+    ]
+    for x, value, color in legend:
+        drawing.text((x, header // 2), value, font=font, fill=color, anchor="lm")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as target:
+        canvas.save(target, format="PNG")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=[k for k, v in CASES.items() if "crop" not in v])
@@ -85,13 +146,22 @@ def main():
     parser.add_argument(
         "--render", type=Path, help="Create a new annotated PNG without desktop access."
     )
+    parser.add_argument(
+        "--grid", type=Path, help="Export the measured hand, river, meld and last-discard boxes."
+    )
     args = parser.parse_args()
     if args.render and (args.state_only or args.render.suffix.lower() != ".png"):
         parser.error("--render requires a .png path and a decision engine")
+    if args.grid and args.grid.suffix.lower() != ".png":
+        parser.error("--grid requires a .png path")
+    if args.grid and args.render and args.grid.resolve() == args.render.resolve():
+        parser.error("--grid and --render require distinct files")
     try:
         info, image, result = analyze(args.case, state_only=args.state_only, engine=args.engine)
         if args.render:
             preview(args.render, image, result)
+        if args.grid:
+            grid_preview(args.grid, image, info["state"])
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(info, ensure_ascii=False, indent=2))

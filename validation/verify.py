@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import QApplication
 
 from data import check_assets
 from features import check_features
-from replay import load_fonts, check_inputs, replay
+from replay import load_fonts, check_grid, check_inputs, replay
 from decision.engine import load_config
 from overlay import build_pipeline
 
@@ -32,6 +32,8 @@ def main():
     check_assets()
     check_features()
     check_inputs()
+    if args.full:
+        check_grid()
     QApplication.setAttribute(Qt.AA_DisableHighDpiScaling, True)
     app = QApplication.instance() or QApplication([])
     load_fonts()

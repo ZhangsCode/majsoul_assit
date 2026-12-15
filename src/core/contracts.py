@@ -110,6 +110,7 @@ class Observation:
     board: Board | None = None
     layout: Layout = field(default_factory=Layout)
     status: str = ""
+    modal: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +162,8 @@ class Controller(Protocol):
 
     changed(bool, str) reports mode changes. clicked(str, Analysis) reports a
     submitted action. process() may return a preview for the presenter.
+    Optional hold(reason, context_lost=True) cancels pending input without
+    changing the user's mode. Older controllers fall back to stop(reason).
     """
 
     changed: Event

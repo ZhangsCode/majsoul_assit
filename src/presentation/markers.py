@@ -1,5 +1,7 @@
 """Click-through rendering only. All coordinates are client pixels."""
 
+from statistics import median
+
 from core import APP_NAME
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
@@ -50,10 +52,19 @@ def paint(p, sz, item, details=True, safety=True):
     a = item["action"]
     quiet = a in ("等待", "状态")
     color = "#c3e2f4" if quiet else GOLD if a != "打" else MINT
+    # The hand moves under a stationary overlay on mouse-over. Keep the
+    # ink outside its entire travel, including before the first repaint.
+    ceiling = None
+    if a == "打" and not item["marks"] and item["boxes"]:
+        ceiling = median(b[1] for b in item["boxes"]) - 0.052 * min(w * 9 / 16, h)
+
+    def tile_y(y):
+        return (min(y, ceiling) if ceiling is not None else y) / factor
+
     for i in item["indices"]:
         x, y, bw, bh = item["boxes"][i]
         x = (x + bw * 0.5) / factor
-        y = y / factor
+        y = tile_y(y)
         pointer(x, y - 4, color)
         if a in ("立直", "打") and (details or item.get("doraLoss")):
             chip(
@@ -67,7 +78,7 @@ def paint(p, sz, item, details=True, safety=True):
     if safety and k is not None and k not in item["indices"] and k < len(item["boxes"]):
         x, y, bw, bh = item["boxes"][k]
         x = (x + bw * 0.5) / factor
-        y = y / factor
+        y = tile_y(y)
         pointer(x, y - 4, "#B7DBFF", False)
         chip(x, y - 34, "安", "#B7DBFF", 14)
     actionkey = "杠" if a in ("暗杠", "加杠") else a
@@ -98,7 +109,8 @@ def paint(p, sz, item, details=True, safety=True):
         pieces.append(
             (dora_label(item), "#ffde87" if item.get("doraNames") else "#ffaf91", 14, False)
         )
-    pieces.append((winds(item), "#a6dfd1", 14, False))
+    if a != "状态" or item.get("round") or item.get("seat"):
+        pieces.append((winds(item), "#a6dfd1", 14, False))
     widths = [font(size, bold).horizontalAdvance(words) + 3 for words, _, size, bold in pieces]
     width = sum(widths) + 18 * (len(pieces) - 1) + 28
     if width > w / factor - 12:

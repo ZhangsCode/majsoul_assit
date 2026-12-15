@@ -68,6 +68,7 @@ def tenpai(hand, melds):
 def table(result: Analysis, width: int, height: int):
     """Only a registered four-player table and a reliable physical row qualify."""
     obs = result.observation
+    need(not obs.modal, "等待弹窗关闭")
     b, lay = obs.board, obs.layout
     need(b and b.seat and b.round, "等待牌桌和风位")
     need(not obs.status or lay.choices, "等待牌面清晰")

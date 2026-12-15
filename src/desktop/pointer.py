@@ -1,4 +1,4 @@
-"""Foreground-only Win32 input. Nothing is registered until the user opts in."""
+"""An app-lifetime F8 toggle and a separately armed, foreground-only mouse."""
 
 import ctypes
 import time
@@ -36,19 +36,50 @@ USER.RegisterHotKey.restype = wintypes.BOOL
 USER.UnregisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int)
 USER.UnregisterHotKey.restype = wintypes.BOOL
 ID = 0x5472
-STOP = win32con.VK_F8
+TOGGLE = win32con.VK_F8
 MOD_NOREPEAT = 0x4000
 
 
-class StopKey(QAbstractNativeEventFilter):
+class ToggleKey(QAbstractNativeEventFilter):
     def __init__(self):
         super().__init__()
-        self.pressed = False
+        self.registered = False
+        self.callback = None
+
+    def bind(self, callback):
+        self.callback = callback
+        if self.registered:
+            return True
+        app = QCoreApplication.instance()
+        if app is None or not USER.RegisterHotKey(None, ID, MOD_NOREPEAT, TOGGLE):
+            return False
+        try:
+            app.installNativeEventFilter(self)
+        except Exception:
+            USER.UnregisterHotKey(None, ID)
+            raise
+        self.registered = True
+        return True
+
+    def close(self):
+        self.callback = None
+        if self.registered:
+            self.registered = False
+            USER.UnregisterHotKey(None, ID)
+            app = QCoreApplication.instance()
+            if app is not None:
+                app.removeNativeEventFilter(self)
 
     def nativeEventFilter(self, event_type, message):
         msg = wintypes.MSG.from_address(int(message))
-        if msg.message == win32con.WM_HOTKEY and msg.wParam == ID:
-            self.pressed = True
+        if (
+            self.registered
+            and self.callback
+            and msg.message == win32con.WM_HOTKEY
+            and msg.wParam == ID
+            and ((msg.lParam >> 16) & 0xFFFF) == TOGGLE
+        ):
+            self.callback()
             return True, 0
         return False, 0
 
@@ -64,33 +95,29 @@ def _send(flag):
 
 class WindowsPointer:
     def __init__(self):
-        self.hotkey = StopKey()
+        self.hotkey = ToggleKey()
         self.active = False
         self.origin = None
         self.aimed = None
+        self.restored = None
 
     def arm(self):
         if self.active:
             return True
-        self.hotkey.pressed = False
-        if not USER.RegisterHotKey(None, ID, MOD_NOREPEAT, STOP):
+        # Registration persists while in hint mode so F8 can switch back on.
+        if not self.hotkey.callback or not self.hotkey.bind(self.hotkey.callback):
             return False
         self.active = True
-        QCoreApplication.instance().installNativeEventFilter(self.hotkey)
         return True
 
     def disarm(self):
-        self.aimed = self.origin = None
-        if self.active:
-            self.active = False
-            USER.UnregisterHotKey(None, ID)
-            QCoreApplication.instance().removeNativeEventFilter(self.hotkey)
+        self.aimed = self.origin = self.restored = None
+        self.active = False
 
     def interrupted(self, *, mouse=True):
         return (
             not self.active
-            or self.hotkey.pressed
-            or held((STOP, win32con.VK_ESCAPE))
+            or held((TOGGLE,))
             or (mouse and held((win32con.VK_LBUTTON, win32con.VK_RBUTTON, win32con.VK_MBUTTON)))
         )
 
@@ -121,6 +148,7 @@ class WindowsPointer:
     def aim(self, rect, point):
         if not self._valid(rect, point):
             return False
+        self.restored = None
         self.origin = win32api.GetCursorPos()
         self.aimed = (rect, point)
         xy = win32gui.ClientToScreen(rect[0], point)
@@ -150,9 +178,23 @@ class WindowsPointer:
         return True
 
     def restore(self):
+        self.restored = None
         if self.aimed is not None:
             rect, point = self.aimed
             xy = (rect[1] + point[0], rect[2] + point[1])
             if not self.interrupted() and foreground() == rect and win32api.GetCursorPos() == xy:
                 win32api.SetCursorPos(self.origin)
+                self.restored = (rect, self.origin)
         self.aimed = self.origin = None
+
+    def clear_of_hand(self, rect):
+        """A lifted tile under the cursor may be just a hover, never a selection."""
+        if self.restored is None or self.interrupted() or foreground() != rect:
+            return False
+        x, y = win32api.GetCursorPos()
+        if self.restored != (rect, (x, y)):
+            self.restored = None
+            return False
+        _, left, top, w, h = rect
+        s = min(h, w * 9 / 16)
+        return y - top < (h + s) / 2 - 0.22 * s or abs(x - left - w / 2) > 0.72 * s

@@ -1,6 +1,7 @@
 """Test the real Qt timer and delayed press with injected, in-memory frames."""
 
 import ctypes
+from dataclasses import replace
 import os
 from unittest import TestCase, mock
 
@@ -9,7 +10,8 @@ from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 import numpy as np
-from desktop.autoplay import Autoplay, ARM_LIMIT, PRESS_AGE, SAMPLE_MS as AUTO_MS
+from core.contracts import Analysis, Observation
+from desktop.autoplay import Autoplay, PRESS_AGE, SAMPLE_MS as AUTO_MS
 from desktop.session import Session, SAMPLE_MS
 from desktop import pointer as native
 from presentation.panel import Panel
@@ -125,14 +127,50 @@ class TestAutoplay(TestCase):
         self.assertFalse(self.player.busy)
         self.assertTrue(self.player.active)
 
+    def test_two_tap_discard_only_after_lift_and_recheck(self):
+        self.mouse.clear_of_hand = lambda rect: self.mouse.target is None
+        receipts = []
+        self.player.clicked.connect(lambda label, _: receipts.append(label))
+        self.begin()
+        self.player.timer.stop()
+        self.player._commit()
+        self.player.return_timer.stop()
+        self.player._return()
+        obs = self.item.observation
+        boxes = list(obs.layout.boxes)
+        x, y, w, h = boxes[3]
+        boxes[3] = (x, y - 45, w, h)
+        self.item = replace(
+            self.item, observation=replace(obs, layout=replace(obs.layout, boxes=tuple(boxes)))
+        )
+        self.live = self.pic = self.pic.copy()
+        face = self.pic[y : y + h, x : x + w].copy()
+        self.pic[y : y + h, x : x + w] = 40
+        self.pic[y - 45 : y + h - 45, x : x + w] = face
+        self.one()
+        self.assertFalse(self.player.busy)
+        self.one()
+        self.assertTrue(self.player.request[-1].confirm)
+        self.player.timer.stop()
+        self.player._commit()
+        self.player.return_timer.stop()
+        self.player._return()
+        for _ in range(4):
+            self.one()
+        self.assertEqual(
+            self.pad.events,
+            [("down", 581, 924), ("up", 581, 924), ("down", 581, 879), ("up", 581, 879)],
+        )
+        self.assertEqual(receipts, ["舍牌"])
+
     def test_interrupt_or_switch_at_each_stage(self):
-        for event in ("hotkey", "foreground", "occlusion", "geometry", "manual", "late", "changed"):
+        for event in ("held", "foreground", "occlusion", "geometry", "manual", "late", "changed"):
             with self.subTest(event=event):
                 self.mouse.interrupt = self.mouse.overlap = False
                 self.visible = self.rect
                 self.live = self.pic
                 self.begin()
-                if event == "hotkey":
+                if event == "held":
                     self.mouse.interrupt = True
                 elif event == "foreground":
                     self.visible = None
@@ -148,18 +186,27 @@ class TestAutoplay(TestCase):
                     self.live = np.zeros_like(self.pic)
                 self.player._commit()
                 self.assertFalse(self.pad.events)
-                if event not in ("late", "changed"):
-                    self.assertFalse(self.player.active)
+                self.assertTrue(self.player.active)
+                self.assertFalse(self.player.busy)
+                self.live = self.pic
+                self.visible = self.rect
+                self.mouse.interrupt = self.mouse.overlap = False
+                self.one()
+                self.assertFalse(self.player.busy)
+                self.one()
+                self.assertTrue(self.player.busy)
                 self.player.stop()
 
-    def test_arming_expires_before_and_after_focus(self):
+    def test_mode_survives_long_idle_before_and_after_focus(self):
         for target in (None, self.rect):
             self.visible = target
             self.player.arm()
-            self.now += ARM_LIMIT + 0.01
+            self.now += 7200
             self.player.review(target)
-            self.assertFalse(self.player.active)
-            self.assertFalse(self.mouse.acquired)
+            self.assertTrue(self.player.active and self.mouse.acquired)
+        self.one()
+        self.one()
+        self.assertTrue(self.player.busy)
 
     def test_no_aim_when_image_changed(self):
         self.player.arm()
@@ -168,6 +215,54 @@ class TestAutoplay(TestCase):
         self.one()
         self.assertIsNone(self.mouse.target)
         self.assertFalse(self.player.busy)
+
+    def test_repeated_rejected_aims_do_not_switch_mode(self):
+        self.player.arm()
+        for _ in range(5):
+            self.live = self.pic
+            self.one()
+            self.one()
+            self.assertIsNotNone(self.player.request)
+            self.live = np.zeros_like(self.pic)
+            self.player.timer.stop()
+            self.player._commit()
+        self.assertTrue(self.player.active)
+        self.assertFalse(self.pad.events)
+        self.live = self.pic
+        self.one()
+        self.one()
+        self.assertTrue(self.player.busy)
+
+    def test_stale_accepted_click_survives_switch_but_new_event_resumes(self):
+        self.begin()
+        self.player.timer.stop()
+        self.player._commit()
+        self.assertEqual(len(self.pad.events), 2)
+        self.player.review(None)
+        self.now += 600
+        self.player.review(self.rect)
+        for _ in range(3):
+            self.one()
+        self.assertFalse(self.player.busy)
+        self.item = read(position(rivers=("5m", "", "", "")))
+        self.one()
+        self.one()
+        self.assertTrue(self.player.busy)
+        self.assertEqual(len(self.pad.events), 2)
+
+    def test_uncertain_click_never_replays_the_same_event(self):
+        self.begin()
+        self.player.timer.stop()
+        with mock.patch.object(self.mouse, "click", side_effect=OSError("release unknown")):
+            self.player._commit()
+        self.assertTrue(self.player.active)
+        for _ in range(3):
+            self.one()
+        self.assertFalse(self.player.busy)
+        self.item = read(position(rivers=("5m", "", "", "")))
+        self.one()
+        self.one()
+        self.assertTrue(self.player.busy)
 
     def test_recent_reason_stays_on_waiting_frame(self):
         p = Panel("测试")
@@ -183,6 +278,19 @@ class TestAutoplay(TestCase):
         p.automatic(False, "已停止")
         p.present(self.rect, wait)
         self.assertNotIn("previous", frames[-1])
+
+    def test_interruptions_are_visible_even_without_winds_or_idle_hints(self):
+        p = Panel("测试")
+        self.addCleanup(p.close)
+        p.idle.setChecked(False)
+        frames = []
+        p.markers.present = lambda rect, item, *opts: frames.append(item)
+        b = position("135589p23467s55z", actions=("吃", "过"), round=None, seat=None)
+        for obs in (Observation(modal=True), Observation(b)):
+            p.present(self.rect, Analysis(obs, {"ok": False, "message": "复核中"}))
+            self.assertEqual(frames[-1]["action"], "状态")
+            self.assertEqual(frames[-1]["indices"], [])
+        self.assertEqual(len(frames), 2)
 
     def test_panel_coordinator_pause_focus_close(self):
         p = Panel("测试")
@@ -213,22 +321,54 @@ class TestAutoplay(TestCase):
             self.assertFalse(s.pending)
         self.assertTrue(self.player.busy)
         p.toggle.click()
-        self.assertFalse(self.player.active or self.mouse.acquired or p.auto.isChecked())
+        self.assertTrue(self.player.active and self.mouse.acquired and p.auto.isChecked())
+        self.assertFalse(self.player.busy)
         QTest.qWait(140)
         self.assertFalse(self.pad.events)
+        s.toggle_automatic()
+        self.assertFalse(self.player.active or p.auto.isChecked())
+        s.toggle_automatic()
+        self.assertTrue(self.player.active and p.auto.isChecked())
+        self.assertFalse(self.player.busy)
         p.toggle.click()
-        self.assertFalse(self.player.active)
-        p.auto.click()
+        self.assertTrue(self.player.active)
         self.visible = None
         s.review()
-        self.assertFalse(self.player.active or p.auto.isChecked())
+        self.assertTrue(self.player.active and p.auto.isChecked())
         self.visible = self.rect
         s.review()
+        self.assertTrue(self.player.active)
+        p.auto.click()
         self.assertFalse(self.player.active)
         p.auto.click()
         p.close()
         self.assertFalse(self.player.active or self.mouse.acquired)
         self.assertTrue(s.closing)
+
+    def test_f8_during_aim_cancels_timer_and_can_start_again(self):
+        pipeline = StubPipeline()
+        pipeline.process = lambda frame, stamp: self.item
+        panel = Panel("测试")
+        panel.markers.present = lambda *args: None
+        station = Session(pipeline, panel, player=self.player, **self.args)
+        self.addCleanup(station.view.close)
+        self.addCleanup(station.close)
+        station.start()
+        station.toggle_automatic()
+        self.assertTrue(station.retry.isActive())
+        station.retry.stop()
+        self.one()
+        self.one()
+        self.assertTrue(self.player.busy)
+        station.toggle_automatic()
+        QTest.qWait(135)
+        self.assertFalse(self.player.busy or self.player.active or self.mouse.acquired)
+        self.assertFalse(self.pad.events)
+        station.toggle_automatic()
+        self.one()
+        self.assertFalse(self.player.busy)
+        self.one()
+        self.assertTrue(self.player.busy)
 
 
 class TestWin32Boundary(TestCase):
@@ -270,11 +410,57 @@ class TestWin32Boundary(TestCase):
         self.driver = native.WindowsPointer()
         self.driver.active = True
 
+    def test_hotkey_registered_while_off_and_released_only_on_close(self):
+        key = self.driver.hotkey
+        self.driver.disarm()
+        toggles = []
+
+        def toggle():
+            if self.driver.active:
+                self.driver.disarm()
+            else:
+                self.assertTrue(self.driver.arm())
+            toggles.append(self.driver.active)
+
+        with mock.patch.object(native, "QCoreApplication") as app:
+            self.assertTrue(key.bind(toggle))
+            msg = native.wintypes.MSG()
+            msg.message = native.win32con.WM_HOTKEY
+            msg.wParam = native.ID
+            msg.lParam = native.TOGGLE << 16
+            for _ in range(4):
+                self.assertTrue(key.nativeEventFilter(None, ctypes.addressof(msg))[0])
+            self.assertEqual(toggles, [True, False, True, False])
+            msg.wParam += 1
+            self.assertFalse(key.nativeEventFilter(None, ctypes.addressof(msg))[0])
+            self.user.RegisterHotKey.assert_called_once_with(
+                None, native.ID, native.MOD_NOREPEAT, native.win32con.VK_F8
+            )
+            self.user.UnregisterHotKey.assert_not_called()
+            app.instance.return_value.installNativeEventFilter.assert_called_once()
+            key.close()
+            key.close()
+            self.user.UnregisterHotKey.assert_called_once()
+            app.instance.return_value.removeNativeEventFilter.assert_called_once()
+
     def test_negative_monitor_and_pressed_pair(self):
         self.assertTrue(self.driver.aim(self.rect, self.pt))
         self.api.SetCursorPos.assert_called_once_with(self.xy)
         self.assertTrue(self.driver.click(self.rect, self.pt))
         self.assertEqual(self.flags, [(0, 2), (0, 4)])
+
+    def test_only_stationary_restored_cursor_away_from_hand(self):
+        self.assertFalse(self.driver.clear_of_hand(self.rect))
+        self.driver.restored = self.rect, self.xy
+        self.assertTrue(self.driver.clear_of_hand(self.rect))
+        self.api.GetCursorPos.return_value = (-1499, 665)
+        self.assertFalse(self.driver.clear_of_hand(self.rect))
+        self.api.GetCursorPos.return_value = self.xy
+        self.assertFalse(self.driver.clear_of_hand(self.rect))
+        over = (-850, 843)
+        self.api.GetCursorPos.return_value = over
+        self.driver.restored = self.rect, over
+        self.assertFalse(self.driver.clear_of_hand(self.rect))
 
     def test_release_even_if_wait_is_interrupted(self):
         self.os_api["time"].sleep.side_effect = RuntimeError("interrupted")
