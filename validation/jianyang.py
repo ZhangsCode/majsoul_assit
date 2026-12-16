@@ -24,6 +24,7 @@ ACTIONS = {
     "pon-green": "打",
     "late-melds": "等待",
     "double-dora": "打",
+    "left-six": "等待",
 }
 
 
@@ -57,6 +58,9 @@ def check_jianyang():
                 assert reply["tile"] == "7z" and reply["indices"] == [9] and reply["doraCount"] == 2
             if name == "late-melds":
                 assert len([e for e in board.history.events if e.kind == "discard"]) == 63
+            if name == "left-six":
+                assert board.history.ordered and len(board.history.events) == 44
+                assert reply["total"] == 15 and not reply["partial"], reply
             if name == "dim-4p":
                 assert unpack(board.rivers[1])[0] == "1s" and unpack(board.rivers[3])[0] == "1m"
                 assert not board.history.ordered

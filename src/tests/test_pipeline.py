@@ -160,6 +160,22 @@ class TestPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 normalize_reply(changed, answer)
 
+    def test_river_warning_locates_a_single_visible_discard(self):
+        reply = dict(self.good, strategyNote="可见牌待核")
+        for indices, expected in (
+            ((6,), "上家牌河第7张待核"),
+            ((), "上家牌河待核"),
+            ((0, 6), "上家牌河待核"),
+        ):
+            board = replace(
+                self.board,
+                rivers=("", "", "", "4z72s765z6s"),
+                warnings=(Issue("river", 3, indices),),
+            )
+            item = view_data(Analysis(observation(board), reply))
+            self.assertEqual(item["issue"], expected)
+            self.assertEqual(item["strategyNote"], expected)
+
     def test_literal_unknown_winds_and_visibility(self):
         self.reader.observation = observation(
             replace(self.board, seat=None, round=None, hand_number=None, remaining=None)

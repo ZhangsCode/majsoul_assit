@@ -139,6 +139,17 @@
     },
     "advice": {"action": "打", "tile": "3m", "indices": [10], "shanten": 1, "kinds": 3, "total": 8, "doraNames": ["中", "三万"], "doraCount": 2}
   },
+  "left-six": {
+    "numberHoldout": true,
+    "board": {
+      "handNumber": 3, "remaining": 25, "points": [25000, 30100, 18900, 25000], "riichiSticks": 1, "honba": 0,
+      "hand": "45566m345p33788s", "melds": [], "round": "E", "seat": "S", "dora": "3z",
+      "calls": ["", "", "", ""], "warnings": [], "riichi": [false, true, false, false], "riichiAt": [null, 7, null, null],
+      "rivers": ["34615z19p8m74p4s", "3z1m1p7z3m6z2m0s8m3s4p", "247z5s5p1z2m135s7m", "4z72s765z6s9m1s5z2s"],
+      "actions": [], "last": null
+    },
+    "advice": {"action": "等待", "indices": [], "shanten": 1, "kinds": 5, "total": 15, "doraNames": ["北"], "doraCount": 0}
+  },
   "right-east": {
     "board": {
       "handNumber": 1, "remaining": 48, "points": [25000, 25000, 25000, 25000], "riichiSticks": 0, "honba": 1,

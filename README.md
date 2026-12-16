@@ -12,6 +12,8 @@
 
 > **默认仅提示。按 F8 开启自动打牌，再按 F8 关闭。** 开启后会移动真实鼠标。切出游戏只暂停输入，回到牌桌后自动继续。当前主要适配 Windows 上 Steam 版中文四人桌。画面识别和自动操作可能违反平台规则，请仅在允许的环境中使用。
 
+**v0.5.3** 修正侧面牌河的灰边干扰。在[上家六索的截图](validation/frames/left-six.png)中，第 7 张是六索，第 11 张是二索，修正后为 1 向听、5 种 15 张。若只有一张弃牌需要确认，顶栏会指出它在牌河中的位置。
+
 **v0.5.2** 增加「短录像去反光」，修复对家连续吃牌时的万子误读，以及两张宝牌反光导致的建议切换和落点失效。[双宝牌案例](validation/frames/double-dora.png)中，JianYangAI 选择中，日麻规则选择三万。助手按所选引擎复核牌面，顶栏会标明实际决策来源。
 
 **v0.5.1** 修复碰牌后舍牌反复抬起和后续摸切卡住的问题。[碰发的实拍样本](validation/frames/pon-green.png)中，助手会重新定位最左边的七万。后续每次摸牌都重新核对目标和牌面。
@@ -46,7 +48,7 @@
 | Node.js | 22 及以上。用于规则、Kobalab 牌效和建议复核。JianYangAI 在本地 Python 子进程中推理 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.5.2 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.5.2-windows.zip` 核对校验文件中的摘要。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.5.3 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.5.3-windows.zip` 核对校验文件中的摘要。
 
 完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 
@@ -301,13 +303,13 @@ node --version
 | 策略、动作合法性、替换接口与急停 | [应用和引擎测试](src/tests) |
 | 计分盘、供托、本场和出牌顺序 | [读数回归](validation/readings.py)、[逐巡记牌测试](src/tests/test_history.py) |
 | 实际模型与策略切换 | [JianYangAI 专项测试](src/tests/test_jianyang.py)、[实拍对照](validation/jianyang.py)、[面板切换](src/tests/test_engine_menu.py) |
-| 真实牌桌的手牌、风位与推荐结果 | [15 张全桌样本和 1 张计分盘特写](validation/frames) 和 [预期结果](validation/cases.json) |
+| 真实牌桌的手牌、风位与推荐结果 | [16 张全桌样本和 1 张计分盘特写](validation/frames) 和 [预期结果](validation/cases.json) |
 | 国士向听、是否流局、多人响应和双排按钮 | [开局策略测试](src/tests/opening.test.js) 和 [操作复核](src/tests/test_opening.py) |
 | 手牌漏检、赤五反光和亮框干扰 | [网格与亮框正反例](src/tests/test_grid.py) |
 | 画面缩放、重绘后再识别及来牌超时 | [截图回放](validation/replay.py) |
 | 吃牌组合、立直、和牌及鼠标抬牌 | [多帧测试](validation/sequences.py) |
 
-安装模型后，完整截图回归覆盖 242 次识别与决策、300 组计分盘与棒数检查、140 次多尺寸牌框核对及 948 像素专项检查、852 帧连续回放和 342 次 Qt 模拟点击。未安装模型时跳过可选推理测试。另有 36 个遮挡或变暗的双排菜单用例和 2,186 组国士向听交叉核对。测试输入送到离屏组件，未向真实游戏发送测试点击。部分画面参与了特征提取，结果用于检查改动是否引入回退，不能换算成所有客户端的识别准确率。
+安装模型后，完整截图回归覆盖 254 次识别与决策、320 组计分盘与棒数检查、150 次多尺寸牌框核对及 948 像素专项检查、852 帧连续回放和 342 次 Qt 模拟点击。未安装模型时跳过可选推理测试。另有 36 个遮挡或变暗的双排菜单用例和 2,186 组国士向听交叉核对。测试输入送到离屏组件，未向真实游戏发送测试点击。部分画面参与了特征提取，结果用于检查改动是否引入回退，不能换算成所有客户端的识别准确率。
 
 **没有提示** 时，先核对游戏在前台、牌桌完整可见，再看面板中的状态。**有建议但没点击** 时，检查 F8 是否可用、按钮和手牌是否遮挡、风位是否明确。**更换引擎后没有结果** 时，优先用 `inspect_frame.py` 核对当前配置和返回的错误信息。更多情况见 [使用说明](使用说明.md) 和 [验证说明](validation/README.md)。
 

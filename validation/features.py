@@ -85,7 +85,8 @@ def numbers():
                 samples[group].append((int(digit), feature))
 
     for name, case in CASES.items():
-        if "crop" in case:
+        # Holdouts are verified at every scale but never become digit templates.
+        if "crop" in case or case.get("numberHoldout"):
             continue
         ref = case["board"]
         full = frame(name)

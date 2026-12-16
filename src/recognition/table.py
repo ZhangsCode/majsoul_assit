@@ -103,15 +103,21 @@ def _retry_river(im, cut, seat, shear, turns, name, score):
     x, y, w, h = cut
     if y <= 0 or h < 11:
         return name, score
+    placements = [(-1, -1), (0, -1), (-1, 0)]
+    if seat in (1, 3) and turns == (0,) and h >= 18:
+        # After rotating a side tile, a shadow along its bottom becomes
+        # a vertical ink stroke. Trim just that edge at two top positions.
+        edge = max(2, round(0.065 * h))
+        placements.extend(((0, -edge), (-1, -edge)))
     readings = []
-    for shift, end in ((-1, -1), (0, -1), (-1, 0)):
+    for shift, end in placements:
         for pad in (0.032, 0.060, 0.090):
-            # A one-pixel shift at the top or bottom can remove a dark bevel.
+            # Inset the other edges independently to keep the outer pips.
             face = _orient(im, (x, y + shift, w, h + end - shift), -seat, shear, pad=pad)
             readings.append(_match(face, turns))
             if seat == 2 and h <= 21:
                 readings.append(_match(face, turns, resolution=(18, 15)))
-    per_crop = len(readings) // 3
+    per_crop = len(readings) // len(placements)
     supports = [
         max(readings[i : i + per_crop], key=lambda r: r[1])
         for i in range(0, len(readings), per_crop)
@@ -130,6 +136,35 @@ def _retry_river(im, cut, seat, shear, turns, name, score):
     ):
         return best, quality
     return name, score
+
+
+def _small_far_man(im, box, shear):
+    """Check a tiny inverted 二 or 三 against both the numeral and the whole face."""
+    x, y, w, h = box
+    # The top boundary of a screen-space box can cut through 萬. The
+    # opposite edge can include a dark seam just above the rotated digit.
+    views = [
+        _orient(im, (x, y + start, w, h - start + end), -2, shear, pad=0.026)
+        for start, end in ((-1, 0), (-1, -1), (0, -1))
+    ]
+    digits = [_man_evidence(v[1:-1, 1:-1]) for v in views]
+    if not all(digits) or len({d[0] for d in digits}) != 1:
+        return None
+    code = digits[0][0]
+    if code not in ("2m", "3m") or any(q < 0.75 or gap < 0.06 for _, q, gap in digits):
+        return None
+    if sum(gap >= 0.09 for _, _, gap in digits) < 2:
+        return None
+    # A clear digit on all three crops still needs a full-face match.
+    # For blurrier numerals require both full-face placements to agree.
+    required = 1 if all(q >= 0.84 and gap >= 0.13 for _, q, gap in digits) else 2
+    for view in views[:2]:
+        matches = map(_match, (view, view[1:-1, 1:-1], view[3:-3, 3:-3]))
+        if any(n == code and q >= 0.59 for n, q in matches):
+            required -= 1
+    if required > 0:
+        return None
+    return code, round(min(q for _, q, _ in digits), 3)
 
 
 def _far_numeral(im, box, shear, bonus):
@@ -232,6 +267,8 @@ def _rivers(im, boxes, scale, top, warnings, bonus=()):
                     and sum(q >= 0.84 for _, q in digits) >= 2
                 ):
                     name, score = min(digits, key=lambda pair: pair[1])
+                elif h <= 21 and name in ("2m", "3m"):
+                    name, score = _small_far_man(im, (x, y, w, h), shear) or (name, score)
         if seat and score < 0.54:
             name, score = _retry_river(
                 im, (x, y, w, h), seat, shear, (1, 3) if sideways else (0,), name, score

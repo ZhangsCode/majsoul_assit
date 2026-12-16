@@ -89,6 +89,7 @@ def check_grid():
         "right-east",
         "pon-green",
         "late-melds",
+        "left-six",
         "double-dora",
         "nine-terminals",
     ):
@@ -120,6 +121,14 @@ def check_grid():
             total += 1
     extra = recognize_frame(resize(frame("decline-kan"), 948))
     assert extra["rivers"] == recognize_frame(frame("decline-kan"))["rivers"]
+    # Resizing with the title shifts the seam by a fraction of a pixel.
+    # Keep the real twos, the six and the inverted two of characters distinct.
+    for title in (True, False):
+        source = frame("left-six", title=title)
+        for width in (1920, 1152, 1024, 948, 800):
+            data = recognize_frame(resize(source, width))
+            assert data["rivers"] == CASES["left-six"]["board"]["rivers"], (title, width, data["rivers"])
+            assert not data["warnings"], (title, width, data["warnings"])
     print(f"OK   {total} hand, river, meld and indicator scale checks plus 948px crop", flush=True)
 
 

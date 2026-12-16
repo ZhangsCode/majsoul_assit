@@ -72,7 +72,10 @@ def uncertain(data, answer):
     for warning in data.warnings:
         if warning.kind in labels:
             seat = SEATS[warning.seat] if warning.seat is not None else ""
-            issues.append(seat + labels[warning.kind])
+            location = seat + labels[warning.kind]
+            if warning.kind == "river" and len(warning.indices) == 1:
+                location += f"第{warning.indices[0] + 1}张"
+            issues.append(location)
     if not data.round or not data.seat:
         issues.append("风位")
     unique = list(dict.fromkeys(issues))
