@@ -12,7 +12,7 @@ python -B -E validation\verify.py
 python -B -E validation\verify.py --full
 ```
 
-默认流程检查 [45 张图片的 SHA-256](sha256.json)、全桌头像区域的覆盖、PNG 元数据、参考特征、计分盘、4 张合成牌桌的三种编码，以及两个引擎在原分辨率下的结果。`--full` 还会测试缩放、重绘、遮挡、来牌历史、不同牌面的悬停、多步操作和合成的和牌场景。检查失败会返回非零状态。
+默认流程检查 [46 张图片的 SHA-256](sha256.json)、全桌头像区域的覆盖、PNG 元数据、参考特征、计分盘、4 张合成牌桌的三种编码，以及两个引擎在原分辨率下的结果。`--full` 还会测试缩放、重绘、遮挡、来牌历史、不同牌面的悬停、多步操作和合成的和牌场景。检查失败会返回非零状态。
 
 ## 出牌动作与 MJAI
 
@@ -133,3 +133,9 @@ python -B -E validation\verify.py --full
 2. 在 [frames](frames) 增加公开图片，在 [cases.json](cases.json) 填入独立核实过的字段。新尺寸或布局需要一起更新 [data.py](data.py) 的遮挡坐标和客户区处理。
 3. 用 `Get-FileHash -Algorithm SHA256` 获取新文件的摘要，加入 [sha256.json](sha256.json)，路径相对于本目录并使用正斜杠，摘要使用小写。
 4. 运行完整验证，检查暂存文件和 GitHub 上的预览。自动校验只覆盖现有布局，仍需人工看图。
+
+## v0.9.0 新增用例
+
+[浅色终局](details/pale-end.png)仅保留 200 × 86 的标题区域。由[结算测试](../src/tests/test_settlement.py)放回单按钮、双按钮样本，再做 15 种分辨率检查。将任一字或确认按钮遮挡时应拒绝操作。
+
+[碰中](../src/examples/mortal-pon.json)和[上家三索](../src/examples/mortal-cuts.json)仅含结构化牌局数据。在 `src` 下执行 `python -B -E -m tools.mortal_check` 可离线复现并检查逐帧决策来源，详见[本地模型安装](../README.md#mortal-本地)。未安装第三方模型时仍可运行常规验证。

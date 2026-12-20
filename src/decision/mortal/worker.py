@@ -37,7 +37,20 @@ class Worker:
         if self.previous == state:
             return self.answer
         board = board_from_state(state)
-        proposal = propose(self.backend, board)
+        if board.size == 13 and not board.actions:
+            # No neural action is due. Provide only local waiting metrics.
+            proposal = {
+                "waiting": True,
+                "strategy": self.backend.label,
+                "strategyNote": "等待操作",
+            }
+        elif hasattr(self.backend, "proposal"):
+            proposal = self.backend.proposal(board)
+            if proposal is None:
+                self.previous = self.answer = None
+                return {"ok": False, "message": "等待云端决策 · 复核当前画面"}
+        else:
+            proposal = propose(self.backend, board)
         payload = encode(dict(version=1, id=seq, state=state, proposal=proposal))
         result = self.coach.send(payload, 0.58)
         if result.get("version") != 1 or result.get("id") != seq:
@@ -47,10 +60,16 @@ class Worker:
         return advice
 
     def close(self):
+        if hasattr(self.backend, "close"):
+            self.backend.close()
         self.coach.stop()
 
 
 def load_backend(mode):
+    if mode == "cloud":
+        from decision.mortal.cloud import Account, RemoteBot
+
+        return RemoteBot(Account.read())
     if mode == "local":
         from decision.mortal.local import LocalBot
 

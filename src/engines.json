@@ -24,6 +24,12 @@
       "command": ["{python}", "-B", "-E", "decision/mortal/worker.py", "local"],
       "timeoutMs": 1000,
       "warmupMs": 15000
+    },
+    "akagi": {
+      "label": "Akagi 云端（需密钥）",
+      "command": ["{python}", "-B", "-E", "decision/mortal/worker.py", "cloud"],
+      "timeoutMs": 1000,
+      "warmupMs": 5000
     }
   }
 }

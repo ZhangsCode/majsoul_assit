@@ -36,6 +36,45 @@ def read(path):
 
 
 class SettlementVision(TestCase):
+    def test_pale_title_over_ranking_art_still_requires_both_glyphs_and_button(self):
+        band = read(PAGES.parent / "details" / "pale-end.png")
+        for name, action in [("ranking", "结算确认"), ("rematch", "再来一场")]:
+            page = read(PAGES / (name + ".png"))[23:].copy()
+            page[40:126, 840:1040] = band
+            for w in (
+                640,
+                800,
+                960,
+                1024,
+                1152,
+                1280,
+                1366,
+                1440,
+                1536,
+                1600,
+                1680,
+                1920,
+                2048,
+                2560,
+                3840,
+            ):
+                scaled = cv2.resize(
+                    page, (w, round(w * 1009 / 1920)), interpolation=cv2.INTER_AREA
+                )
+                target = read_settlement(scaled)
+                self.assertIsNotNone(target, (name, w))
+                self.assertEqual(target.action, action)
+            for y, x in [
+                (slice(55, 110), slice(890, 944)),
+                (slice(55, 110), slice(944, 995)),
+                (slice(883, 962), slice(1550, 1820)),
+            ]:
+                masked = page.copy()
+                masked[y, x] = 0
+                self.assertIsNone(read_settlement(masked))
+            page[40:126, 840:1040] = (239, 240, 248)
+            self.assertIsNone(read_settlement(page))
+
     def test_features_come_from_reviewed_crops(self):
         with np.load(SRC / "recognition/settlement_features.npz", allow_pickle=False) as saved:
             expected = features()
@@ -145,7 +184,9 @@ class SettlementFlow(TestCase):
         self.rect = (987, 110, 23, 1920, 1009)
         self.live = self.images[0]
         self.now = 1.0
-        args = dict(locate=lambda: self.rect, grab=lambda rect: self.live, clock=lambda: self.now)
+        args = dict(
+            locate=lambda: self.rect, grab=lambda rect: self.live, clock=lambda: self.now
+        )
         self.player = Autoplay(self.mouse, **args)
         self.player.changed.connect(self.panel.automatic)
         self.player.clicked.connect(self.panel.receipt)
@@ -169,7 +210,11 @@ class SettlementFlow(TestCase):
 
     def commit(self):
         self.assertTrue(self.player.busy)
-        QTest.qWait(230)
+        # Wait for both Qt timers, including the restore callback under CPU load.
+        for _ in range(100):
+            if not self.player.busy:
+                break
+            QTest.qWait(5)
         self.assertFalse(self.player.busy)
 
     def test_progress_without_stale_clicks(self):

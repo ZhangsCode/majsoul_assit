@@ -16,6 +16,12 @@
 
 本仓库与发行包只提供自行编写的适配器、安装工具和[摘要清单](src/decision/jianyang/manifest.json)。运行[可选安装工具](src/tools/install_jianyang.py) 时，使用者从上游获取 8 个 Python 模块和 228 个分类器，或从指定本地目录导入。保留上游模块中的版权信息，原文件和转换后参数由原权利人享有相应权利。请自行核对适用条款和所需授权，分发时不要把本地安装目录加入项目包。
 
+## 可选 Mortal 和 Akagi 服务
+
+- [Equim-chan/Mortal](https://github.com/Equim-chan/Mortal) 和 [shinkuan/Akagi-MjaiBot-Mortal](https://github.com/shinkuan/Akagi-MjaiBot-Mortal/tree/9b3936b3f32cab4c4f74330d1891fc4b069bee11) 采用 [AGPL-3.0](https://github.com/shinkuan/Akagi-MjaiBot-Mortal/blob/9b3936b3f32cab4c4f74330d1891fc4b069bee11/LICENSE)。可选安装器从后者单独取得源文件、`libriichi` 原生扩展、权重、README 和许可证。上游代码及其运行依赖适用各自许可。权重的独立训练出处及再分发权未另行核实。分发组合软件前需自行核对适用义务。
+- 模型在独立进程中运行。仓库与 ZIP 不附第三方模型代码、权重和原生扩展。文件摘要用于核对固定版本，无法证明第三方代码安全或模型强度。PyTorch、Requests 与 NumPy 需在用户环境安装。
+- [Akagi v3](https://github.com/shinkuan/Akagi/blob/6f5ee73a82f12fbb1121a1f2c3e3f62e2987c81d/src/bot/api.rs) 仅作为通信协议参考。服务授权、费用、数据处理和模型供应由该第三方决定。项目与服务商、Mortal 作者及游戏运营方无隶属关系。
+
 ## 运行依赖
 
 Windows 发行包包含项目源码和可从 [C# 源码](src/recognition/ocr/LocalOcr.cs) 编译的本地 OCR 小程序。Python、Node.js、Qt、各 Python 依赖及 Windows 中文 OCR 均由使用者另行安装。具体库见 [requirements.txt](src/requirements.txt)。

@@ -30,13 +30,15 @@ def menu_configs(path=ROOT / "engines.json"):
 def saved_engine(path=PREFERENCE):
     try:
         key = json.loads(path.read_text("utf-8"))["active"]
-        return key if isinstance(key, str) else None
+        return key if isinstance(key, str) and key != "akagi" else None
     except (OSError, TypeError, ValueError, KeyError):
         return None
 
 
 def remember_engine(key, path=PREFERENCE):
     """Persist only the key. Never write executable paths, game data or F8 mode."""
+    if key == "akagi":
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"active": key}), encoding="utf8")

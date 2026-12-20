@@ -161,6 +161,29 @@ class TestMortal(unittest.TestCase):
         )
         self.assertTrue(propose(Fake(discard("4m")), b)["choice"]["declinedDraw"])
 
+    def test_bounded_combinations_compare_the_last_branch_too(self):
+        b = board_from_state(
+            json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8"))
+        )
+
+        def uncertain(count):
+            events = list(b.history.events)
+            for i in [i for i, e in enumerate(events) if e.seat and e.kind == "discard"][
+                :count
+            ]:
+                events[i] = replace(events[i], tsumogiri=None)
+            return replace(b, history=replace(b.history, events=tuple(events)))
+
+        common = [discard("N")] * 8
+        self.assertIn("8种", propose(Fake(*common), uncertain(3))["strategyNote"])
+        self.assertIn(
+            "不同", propose(Fake(*common[:-1], discard("7m", True)), uncertain(3))["delegate"]
+        )
+        bot = Fake(*common)
+        self.assertIn("范围", propose(bot, uncertain(4))["delegate"])
+        self.assertFalse(bot.requests)
+        self.assertIsNone(b.history.events[0].tsumogiri)
+
     def test_independent_consensus_includes_follow_tile(self):
         b = incoming(cut=None)
         before = b.to_wire()
@@ -233,6 +256,16 @@ class TestMortal(unittest.TestCase):
         self.assertEqual(result["strategy"], "Mortal 本地")
         self.assertIn("两种切法同选", result["strategyNote"])
         self.assertEqual((result["action"], result["tile"]), ("打", "4z"))
+        for filename, action, follow in (
+            ("mortal-pon.json", "碰", "8p"),
+            ("mortal-cuts.json", "过", None),
+        ):
+            board = board_from_state(
+                json.loads((ROOT / "examples" / filename).read_text("utf8"))
+            )
+            reply = normalize_reply(board, engine.decide(board))
+            self.assertEqual(reply["strategy"], "Mortal 本地")
+            self.assertEqual((reply["action"], reply.get("followTile")), (action, follow))
         fallback = engine.decide(replace(unknown, history=None))
         self.assertEqual(fallback["strategy"], "日麻规则")
         self.assertIn("待", fallback["strategyNote"])

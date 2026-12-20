@@ -1,0 +1,414 @@
+{
+  "hand": "22m2277p33559s11z",
+  "melds": [],
+  "concealedKan": [],
+  "round": "E",
+  "seat": "S",
+  "rivers": [
+    "1m9p86m5p11z",
+    "8p6227s4p55z",
+    "99m1s9p31m",
+    "23z9m9s67z11p3s"
+  ],
+  "calls": [
+    "",
+    "444z",
+    "",
+    "678m234s"
+  ],
+  "riichi": [
+    false,
+    false,
+    false,
+    false
+  ],
+  "dora": "8s",
+  "actions": [
+    "碰",
+    "过"
+  ],
+  "last": {
+    "seat": 3,
+    "tile": "3s"
+  },
+  "warnings": [],
+  "handNumber": 2,
+  "remaining": 40,
+  "points": [
+    25000,
+    28900,
+    20100,
+    26000
+  ],
+  "riichiSticks": 0,
+  "honba": 0,
+  "eastOnly": true,
+  "callGroups": [
+    [],
+    [
+      "444z"
+    ],
+    [],
+    [
+      "678m",
+      "234s"
+    ]
+  ],
+  "riichiAt": [
+    null,
+    null,
+    null,
+    null
+  ],
+  "history": {
+    "ordered": true,
+    "events": [
+      {
+        "step": 1,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "2z",
+        "riichi": false,
+        "tsumogiri": null
+      },
+      {
+        "step": 2,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "3s"
+      },
+      {
+        "step": 3,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "4z",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 4,
+        "kind": "call",
+        "seat": 1,
+        "tiles": "444z",
+        "source": 0,
+        "taken": "4z"
+      },
+      {
+        "step": 5,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "8p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 6,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "9m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 7,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "3z",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 8,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "5s"
+      },
+      {
+        "step": 9,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "1m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 10,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "6s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 11,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "9m",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 12,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "9m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 13,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "2m"
+      },
+      {
+        "step": 14,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "9p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 15,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "2s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 16,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "1s",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 17,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "9s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 18,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "6m"
+      },
+      {
+        "step": 19,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "8m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 20,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "2s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 21,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "9p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 22,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "6z",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 23,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "9s"
+      },
+      {
+        "step": 24,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "6m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 25,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "7s",
+        "riichi": false,
+        "tsumogiri": null
+      },
+      {
+        "step": 26,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "2s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 27,
+        "kind": "call",
+        "seat": 3,
+        "tiles": "234s",
+        "source": 2,
+        "taken": "2s"
+      },
+      {
+        "step": 28,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "7z",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 29,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "5s"
+      },
+      {
+        "step": 30,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "5p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 31,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "4p",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 32,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "3m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 33,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "1p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 34,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "1z"
+      },
+      {
+        "step": 35,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "1z",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 36,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "5z",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 37,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "8m",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 38,
+        "kind": "call",
+        "seat": 3,
+        "tiles": "678m",
+        "source": 2,
+        "taken": "8m"
+      },
+      {
+        "step": 39,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "1p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 40,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "1z"
+      },
+      {
+        "step": 41,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "1z",
+        "riichi": false,
+        "tsumogiri": null
+      },
+      {
+        "step": 42,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "5z",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 43,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "1m",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 44,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "3s",
+        "riichi": false,
+        "tsumogiri": false
+      }
+    ],
+    "opening": {
+      "hand": "128m225779p3s114z",
+      "points": [
+        25000,
+        28900,
+        20100,
+        26000
+      ],
+      "riichiSticks": 0
+    }
+  }
+}

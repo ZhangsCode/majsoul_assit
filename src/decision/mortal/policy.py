@@ -5,10 +5,12 @@ Neither backend may specify an index, a coordinate or a UI label.
 """
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import product
+from time import monotonic
 
 from core.contracts import Board, SEATS, unpack
-from core.mjai import Incomplete, Replay, compare_cuts, replay, tile
+from core.mjai import Incomplete, Replay, replay, tile
 from core.validation import normalize_reply
 
 CODES = {tile(t): t for t in unpack("0123456789m0123456789p0123456789s1234567z")}
@@ -30,6 +32,34 @@ class Plan:
     note: str = ""
 
 
+def alternatives(board, original):
+    """Local only. Validate *every* branch, without editing the observed log."""
+    log = board.history
+    if not log or not log.ordered or not log.opening:
+        raise original
+    unknown = [
+        i for i, e in enumerate(log.events) if e.kind == "discard" and e.tsumogiri is None
+    ]
+    if not unknown:
+        raise original
+    if len(unknown) > 3:
+        raise Unavailable(f"{len(unknown)}张切法待核，超出本地对照范围")
+    traces = []
+    for flags in product((False, True), repeat=len(unknown)):
+        events = list(log.events)
+        for i, value in zip(unknown, flags):
+            events[i] = replace(events[i], tsumogiri=value)
+        # This includes validation of the drawn face vs. physical copies for our own cuts.
+        traces.append(replay(replace(board, history=replace(log, events=tuple(events)))))
+    first = log.events[unknown[0]]
+    note = (
+        f"第{first.step}步{SEATS[first.seat]}两种切法同选"
+        if len(unknown) == 1
+        else f"{len(unknown)}张切法待核，{len(traces)}种组合均同选"
+    )
+    return Plan(tuple(traces), note)
+
+
 def plan(board: Board, compare=False):
     if board.size == 13 and not board.actions:
         raise Unavailable("等待操作")
@@ -39,18 +69,14 @@ def plan(board: Board, compare=False):
         raise Unavailable("可见牌待核")
     if board.size == 13 and (not board.last or "过" not in board.actions):
         raise Unavailable("等待来牌和响应按钮")
+    if board.size == 14 and board.actions and "过" not in board.actions:
+        raise Unavailable("等待操作按钮落位")
     try:
         result = Plan((replay(board),))
     except Incomplete as original:
         if not compare:
             raise
-        try:
-            pair = compare_cuts(board)
-        except Incomplete:
-            raise original from None
-        result = Plan(
-            (pair.hand_cut, pair.draw_cut), f"第{pair.step}步{SEATS[pair.seat]}两种切法同选"
-        )
+        result = alternatives(board, original)
     trace = result.traces[0]
     last = trace.events[-1]
     if board.size == 13:
@@ -197,10 +223,16 @@ def translate(bot, board, trace):
 
 
 def predict(bot, board, request):
-    answers = [translate(bot, board, trace) for trace in request.traces]
-    if len(answers) > 1 and answers[0] != answers[1]:
-        raise Unavailable("两种切法建议不同")
-    return {"choice": answers[0], "strategy": bot.label, "strategyNote": request.note}
+    start = monotonic()
+    first = None
+    for trace in request.traces:
+        answer = translate(bot, board, trace)
+        if first is not None and answer != first:
+            raise Unavailable("切法假设建议不同")
+        first = answer
+        if len(request.traces) > 1 and monotonic() - start > 0.28:
+            raise Unavailable("切法对照超过时限")
+    return {"choice": first, "strategy": bot.label, "strategyNote": request.note}
 
 
 def propose(bot, board):

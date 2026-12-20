@@ -56,10 +56,25 @@ def bind_engines(panel, session, configs, start_key):
     startup = [start_key]
 
     def choose(key):
+        if key == "akagi":
+            from decision.mortal.cloud import Account
+
+            session.hold_input("确认云端服务")
+            session.invalidate()
+            try:
+                Account.read()
+            except (ValueError, ImportError):
+                panel.switched(key, "需要单独配置密钥，请运行「配置云端.cmd」。本次未联网。")
+                return
+            if not panel.confirm_cloud():
+                panel.switched(key, "已取消云端推理，本次未联网。")
+                return
         if key == "mortal" and not mortal.installed():
             session.hold_input("核对原引擎")
             session.invalidate()
-            panel.switched(key, "本地 Mortal 需要 Python 3.12 x64，请先运行「安装Mortal.cmd」。")
+            panel.switched(
+                key, "本地 Mortal 需要 Python 3.12 x64，请先运行「安装Mortal.cmd」。"
+            )
             return
         if key == "jianyang" and not installed():
             session.hold_input("核对原引擎")
@@ -72,7 +87,7 @@ def bind_engines(panel, session, configs, start_key):
         panel.switched(key, error)
         if startup:
             startup.clear()
-        elif not error:
+        elif not error and key != "akagi":
             try:
                 remember_engine(key)
             except OSError:
@@ -126,7 +141,9 @@ def run():
     kernel.CreateMutexW.restype = ctypes.c_void_p
     mutex = kernel.CreateMutexW(None, False, rf"Local\{APP_NAME}_desktop")
     if mutex and kernel.GetLastError() == 183:
-        QMessageBox.information(None, APP_NAME, f"{APP_NAME} 已在运行，请从任务栏切换到助手面板。")
+        QMessageBox.information(
+            None, APP_NAME, f"{APP_NAME} 已在运行，请从任务栏切换到助手面板。"
+        )
         return 0
     try:
         configs = menu_configs()
@@ -134,7 +151,13 @@ def run():
         if options.engine and options.engine not in configs:
             raise ValueError("找不到指定引擎，请检查 engines.json。")
         desired = configs.get(requested) or load_config()
-        config = configs.get("rules", desired) if desired.warmup else desired
+        if desired.key == "akagi" and "rules" not in configs:
+            raise ValueError("云端服务需要可用的本地规则引擎。")
+        config = (
+            configs.get("rules", desired)
+            if desired.warmup or desired.key == "akagi"
+            else desired
+        )
         panel = Panel(
             config.label, engines={k: v.label for k, v in configs.items()}, selected=config.key
         )

@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -125,7 +126,7 @@ class Panel(QWidget):
         self.engine = QComboBox()
         self.engine.setObjectName("decisionEngine")
         self.engine.setAccessibleName("决策引擎")
-        self.engine.setToolTip("切换后立即生效，记住本机选择。F8 状态保持不变。")
+        self.engine.setToolTip("记住本地引擎选择。云端需单独确认。F8 状态保持不变。")
         self.labels = engines or {"rules": engine_label}
         for key, name in self.labels.items():
             self.engine.addItem(name, key)
@@ -200,7 +201,9 @@ class Panel(QWidget):
         self.safe = QCheckBox("对手立直时标出现物")
         self.idle = QCheckBox("等待摸牌时显示状态栏")
         self.clip = QCheckBox("短录像去反光")
-        self.clip.setToolTip("用最近 1 秒画面复核反光、手切与摸切。仅存内存，切出或暂停时清空。")
+        self.clip.setToolTip(
+            "用最近 1 秒画面复核反光、手切与摸切。仅存内存，切出或暂停时清空。"
+        )
         for control in (self.info, self.safe, self.idle, self.clip):
             control.setChecked(True)
             options.addWidget(control)
@@ -243,6 +246,21 @@ class Panel(QWidget):
         self.markers = Markers()
         self.adjustSize()
 
+    def confirm_cloud(self):
+        return (
+            QMessageBox.question(
+                self,
+                "启用第三方云端决策",
+                "本次使用 Akagi 云端时，助手会把本局 MJAI 事件发送至 mjapi.shinkuan.me，"
+                "包括自己的手牌、摸牌、公开牌、点数和局况。不会上传截图、昵称或账号。\n\n"
+                "服务方可能按请求收费。立直、吃碰可能需要两次请求。切回本地引擎或退出即可停止。"
+                "本次要启用吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        )
+
     def _switch(self, index):
         key = self.engine.itemData(index)
         if key != self.current_key and key in self.labels:
@@ -277,7 +295,7 @@ class Panel(QWidget):
             self.note.setText(error)
             self.engine.setToolTip(error)
         else:
-            self.engine.setToolTip("切换后立即生效，记住本机选择。F8 状态保持不变。")
+            self.engine.setToolTip("记住本地引擎选择。云端需单独确认。F8 状态保持不变。")
             self.status(
                 "已暂停" if self.paused else "等待雀魂回到前台",
                 "点击继续提示后重新识别。" if self.paused else "切回四人牌桌后读取新画面。",
@@ -312,7 +330,9 @@ class Panel(QWidget):
         name = r.get("strategy") or self.labels[self.current_key]
         note = item.get("strategyNote")
         suffix = ("  ·  " + note) if note else ""
-        self.origin.setText(("本帧决策  ·  " if r.get("ok") else "当前引擎  ·  ") + name + suffix)
+        self.origin.setText(
+            ("本帧决策  ·  " if r.get("ok") else "当前引擎  ·  ") + name + suffix
+        )
         predicted = r.get("predictions", {})
         rows = [
             (SEATS[int(i)], list(map(tile_name, row)))
@@ -320,7 +340,8 @@ class Panel(QWidget):
             if row
         ]
         notes = [
-            seat + " " + "、".join(row[:2]) + ("…" if len(row) > 2 else "") for seat, row in rows
+            seat + " " + "、".join(row[:2]) + ("…" if len(row) > 2 else "")
+            for seat, row in rows
         ]
         self.forecast.setText("可能待牌    " + "    ".join(notes))
         full = [seat + "   " + "、".join(row) for seat, row in rows]
@@ -361,7 +382,12 @@ class Panel(QWidget):
         if not item.get("ok") or label == "组合":
             return
         now = time.monotonic()
-        if label == "舍牌" and self.last_action and now - self.last_action_at < 5 and self.chained:
+        if (
+            label == "舍牌"
+            and self.last_action
+            and now - self.last_action_at < 5
+            and self.chained
+        ):
             self.chained = False
         else:
             self.chained = (label == "过" and item["action"] == "打") or label in (
@@ -403,7 +429,9 @@ class Panel(QWidget):
             obs = result.observation
             if obs.settlement:
                 self.last_action = ""
-                self.note.setText("按 F8 可停止自动续局。" if self.active else "仅提示，请手动点击。")
+                self.note.setText(
+                    "按 F8 可停止自动续局。" if self.active else "仅提示，请手动点击。"
+                )
             needs_input = obs.modal or obs.settlement or bool(obs.board and obs.board.actions)
             if (
                 visible

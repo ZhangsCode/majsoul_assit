@@ -60,7 +60,7 @@ class TestMenu(unittest.TestCase):
         self.panel.engine.activated[int].emit(self.panel.engine.findData(name))
 
     def test_menu_switches_real_process_and_persists_only_explicit_choice(self):
-        self.assertEqual(set(self.configs), {"rules", "kobalab", "jianyang", "mortal"})
+        self.assertEqual(set(self.configs), {"rules", "kobalab", "jianyang", "mortal", "akagi"})
         bind_engines(self.panel, self.s, self.configs, "kobalab")
         self.drain()
         self.save.assert_not_called()
@@ -79,6 +79,7 @@ class TestMenu(unittest.TestCase):
     @unittest.skipUnless(mortal.installed(), "Optional Mortal files not installed")
     def test_local_mortal_menu_and_fallback(self):
         from test_mortal import draw
+
         bind_engines(self.panel, self.s, self.configs, "rules")
         self.choose("mortal")
         self.drain()
@@ -103,6 +104,30 @@ class TestMenu(unittest.TestCase):
             self.assertIs(self.pipeline.engine, self.old)
             self.save.assert_not_called()
 
+    def test_cloud_missing_credentials_or_user_cancel_keeps_active_local(self):
+        bind_engines(self.panel, self.s, self.configs, "rules")
+        with patch("decision.mortal.cloud.Account.read", side_effect=ValueError):
+            self.choose("akagi")
+        self.assertIn("配置云端.cmd", self.panel.note.text())
+        self.assertIs(self.pipeline.engine, self.old)
+        with patch("decision.mortal.cloud.Account.read"), patch.object(
+            self.panel, "confirm_cloud", return_value=False
+        ):
+            self.choose("akagi")
+        self.assertIn("取消", self.panel.note.text())
+        self.assertIs(self.pipeline.engine, self.old)
+        self.save.assert_not_called()
+        self.assertFalse(self.s.switching)
+
+    def test_cloud_is_not_a_startup_preference(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prefs"
+            remember_engine("mortal", path)
+            remember_engine("akagi", path)
+            self.assertEqual(saved_engine(path), "mortal")
+            path.write_text('{"active":"akagi"}', "utf8")
+            self.assertIsNone(saved_engine(path))
+
     @unittest.skipUnless(installed(), "Optional offline JianYangAI assets not installed")
     def test_jianyang_ui_warmup_choice_and_shutdown(self):
         bind_engines(self.panel, self.s, self.configs, "rules")
@@ -126,7 +151,9 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(self.panel.current_key, "rules")
         self.assertFalse(self.ctrl.active)
         self.assertFalse(self.ctrl.events)
-        self.assertEqual(self.pipeline.engine.decide(SAMPLES["普通舍牌"])["strategy"], "日麻规则")
+        self.assertEqual(
+            self.pipeline.engine.decide(SAMPLES["普通舍牌"])["strategy"], "日麻规则"
+        )
 
     def test_switch_loading_drops_outstanding_suggestion_and_retains_f8(self):
         from concurrent.futures import Future

@@ -21,6 +21,8 @@ codex-clipboard-*
 *.key
 *.pfx
 *.p12
+*.dpapi
+*.pth
 *.dmp
 *.vscode-workspace
 .vscode/

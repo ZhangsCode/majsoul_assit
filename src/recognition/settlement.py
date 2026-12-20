@@ -64,7 +64,18 @@ class _Page:
         )
         patch = gray[v : v + h, u : u + w]
         if score < minimum or int(patch.max()) - int(patch.min()) < 64:
-            return None
+            # On pale ranking art the warm-white strokes of 终局 can be
+            # almost isoluminant with the cool background. Match both glyphs
+            # again using proximity to the actual ink colour, never the art.
+            if name != "end" or gray.max() < 232:
+                return None
+            distance = cv2.absdiff(roi, (239, 240, 248, 0)).max(axis=2)
+            ink = 10 - np.minimum(distance, 10)
+            _, score, _, (u, v) = cv2.minMaxLoc(
+                cv2.matchTemplate(ink, template, cv2.TM_CCOEFF_NORMED)
+            )
+            if score < 0.80 or (ink[v : v + h, u : u + w] >= 6).mean() < 0.10:
+                return None
         return left + u + w // 2, top + v + h // 2
 
     def button(self, point, *, blue=False, wide=False):
@@ -148,5 +159,7 @@ def read_settlement(frame):
         if strip.size and strip.std() < 2 and 95 < strip.mean() < 235:
             item = _Page(frame[offset:]).read()
             if item:
-                return Settlement(item.action, (item.point[0], item.point[1] + offset), item.page)
+                return Settlement(
+                    item.action, (item.point[0], item.point[1] + offset), item.page
+                )
     return _Page(frame).read()
