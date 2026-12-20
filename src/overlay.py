@@ -32,6 +32,13 @@ def trace_actions(player):
 
     player.changed.connect(record)
 
+    def receipt(label, result):
+        engine = result.reply.get("strategy")
+        if engine in {"Mortal 本地", "Akagi 云端", "JianYangAI", "Kobalab 牌效", "日麻规则"}:
+            record(player.active, "已提交 · " + engine + " · " + label)
+
+    player.clicked.connect(receipt)
+
 
 def build_pipeline(config):
     from core.pipeline import Pipeline
@@ -44,10 +51,16 @@ def build_pipeline(config):
 def bind_engines(panel, session, configs, start_key):
     from decision.engine import JsonEngine, remember_engine
     from decision.jianyang import installed
+    from decision import mortal
 
     startup = [start_key]
 
     def choose(key):
+        if key == "mortal" and not mortal.installed():
+            session.hold_input("核对原引擎")
+            session.invalidate()
+            panel.switched(key, "本地 Mortal 需要 Python 3.12 x64，请先运行「安装Mortal.cmd」。")
+            return
         if key == "jianyang" and not installed():
             session.hold_input("核对原引擎")
             session.invalidate()

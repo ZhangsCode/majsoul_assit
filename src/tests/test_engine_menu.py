@@ -16,6 +16,7 @@ from core.pipeline import Pipeline
 from decision.check import SAMPLES
 from decision.engine import JsonEngine, menu_configs, saved_engine, remember_engine
 from decision.jianyang import installed
+from decision import mortal
 from desktop.session import Session
 from overlay import bind_engines
 from presentation.panel import Panel
@@ -49,7 +50,7 @@ class TestMenu(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     def drain(self):
-        until = time.monotonic() + 8
+        until = time.monotonic() + 18
         while (self.s.switching or self.s.pending) and time.monotonic() < until:
             self.app.processEvents()
             time.sleep(0.002)
@@ -59,7 +60,7 @@ class TestMenu(unittest.TestCase):
         self.panel.engine.activated[int].emit(self.panel.engine.findData(name))
 
     def test_menu_switches_real_process_and_persists_only_explicit_choice(self):
-        self.assertEqual(set(self.configs), {"rules", "kobalab", "jianyang"})
+        self.assertEqual(set(self.configs), {"rules", "kobalab", "jianyang", "mortal"})
         bind_engines(self.panel, self.s, self.configs, "kobalab")
         self.drain()
         self.save.assert_not_called()
@@ -74,6 +75,33 @@ class TestMenu(unittest.TestCase):
         self.assertIsNone(k.transport.proc)
         self.assertEqual(self.panel.current_key, "rules")
         self.save.assert_called_once_with("rules")
+
+    @unittest.skipUnless(mortal.installed(), "Optional Mortal files not installed")
+    def test_local_mortal_menu_and_fallback(self):
+        from test_mortal import draw
+        bind_engines(self.panel, self.s, self.configs, "rules")
+        self.choose("mortal")
+        self.drain()
+        self.assertEqual(self.panel.current_key, "mortal")
+        self.save.assert_called_once_with("mortal")
+        engine = self.pipeline.engine
+        b = draw(actions=("立直", "过"))
+        result = engine.decide(b)
+        self.panel.present((1, 0, 0, 1600, 900), Analysis(observation(b), result))
+        self.assertIn("Mortal 本地", self.panel.origin.text())
+        b = SAMPLES["普通舍牌"]
+        result = engine.decide(b)
+        self.panel.present((1, 0, 0, 1600, 900), Analysis(observation(b), result))
+        self.assertIn("日麻规则", self.panel.origin.text())
+        self.assertIn("逐巡", self.panel.origin.text())
+        self.assertFalse(self.ctrl.active)
+
+    def test_missing_mortal_install_hint(self):
+        with patch("decision.mortal.installed", return_value=False):
+            bind_engines(self.panel, self.s, self.configs, "mortal")
+            self.assertIn("安装Mortal.cmd", self.panel.note.text())
+            self.assertIs(self.pipeline.engine, self.old)
+            self.save.assert_not_called()
 
     @unittest.skipUnless(installed(), "Optional offline JianYangAI assets not installed")
     def test_jianyang_ui_warmup_choice_and_shutdown(self):

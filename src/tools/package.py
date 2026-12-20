@@ -17,6 +17,7 @@ DOCS = (
     "使用说明.md",
     "启动雀魂置顶提示.cmd",
     "安装JianYangAI.cmd",
+    "安装Mortal.cmd",
     "界面预览.png",
     "LICENSE",
     "THIRD_PARTY.md",

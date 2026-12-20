@@ -18,6 +18,12 @@
       "command": ["{python}", "-B", "-E", "decision/jianyang/worker.py"],
       "timeoutMs": 1000,
       "warmupMs": 10000
+    },
+    "mortal": {
+      "label": "Mortal 本地",
+      "command": ["{python}", "-B", "-E", "decision/mortal/worker.py", "local"],
+      "timeoutMs": 1000,
+      "warmupMs": 15000
     }
   }
 }

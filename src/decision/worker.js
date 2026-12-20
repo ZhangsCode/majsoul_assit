@@ -4,7 +4,8 @@ const readline = require('node:readline');
 const engines = new Map([
   ['rules', () => require('./rules/policy.js')],
   ['kobalab', () => require('./kobalab.js')],
-  ['jianyang-detail', () => require('./jianyang/detail.js')]
+  ['jianyang-detail', () => require('./detail.js')],
+  ['mjai-detail', () => require('./detail.js')]
 ]);
 const key = process.argv[2] || 'rules';
 if (!engines.has(key)) throw new Error('Unknown decision engine');

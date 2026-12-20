@@ -62,7 +62,7 @@ class CutAlternatives:
 def compare_cuts(board: Board) -> CutAlternatives:
     """Check both hypotheses only if exactly one opposing cut is unknown.
 
-    A future adapter can compare two independent model runs. An unobserved
+    A local adapter can compare two independent model runs. An unobserved
     opening, an ambiguous source or any other missing evidence blocks both.
     """
     log = board.history

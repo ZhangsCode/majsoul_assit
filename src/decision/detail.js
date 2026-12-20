@@ -1,9 +1,9 @@
-/* Local explanations for an actual JianYangAI choice. Re-evaluate that exact
+/* Local explanations for a validated model choice. Re-evaluate that exact
  * action, including its follow-up tile. Never reuse metrics for another move. */
 'use strict';
-const MJ = require('../rules/tiles');
-const rules = require('../rules/policy');
-const {groupName} = require('../rules/calls');
+const MJ = require('./rules/tiles');
+const rules = require('./rules/policy');
+const {groupName} = require('./rules/calls');
 const {base, parse, name, pack, analyze} = MJ;
 const risk = ['现物', '较低', '中等', '较高'];
 
@@ -33,11 +33,14 @@ function afterCall(s, reply, hand) {
 
 function advise(s, proposal) {
   const fallback = note => ({...rules.advise(s),strategy:'日麻规则',strategyNote:note});
-  if (!proposal) return {ok:false,message:'JianYangAI 未返回建议'};
+  if (!proposal) return {ok:false,message:'模型未返回建议'};
   if (proposal.delegate) return fallback(proposal.delegate);
-  const origin = {strategy:'JianYangAI', predictions:proposal.predictions||{}};
+  const origin = proposal.strategy
+    ? {strategy:proposal.strategy, strategyNote:proposal.strategyNote || ''}
+    : {strategy:'JianYangAI', predictions:proposal.predictions||{}};
   if (proposal.waiting) return {...rules.advise(s),...origin};
   const reply = {...proposal.choice,...origin};
+  if (reply.action==='流局') return reply;
   const stats = analyze(s), hand = parse(s.hand);
   if (stats.shanten<0) return fallback('和牌复核');
   reply.doraNames = stats.dora.map(name);
