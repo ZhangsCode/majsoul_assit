@@ -270,7 +270,7 @@ def translate(bot, board, trace, *, scores=None):
     return normalize_reply(board, reply)
 
 
-def _robust_discard(answers, scores, *, pon_or_pass=False):
+def _robust_discard(answers, scores, *, pon_or_pass=False, declined=()):
     """Minimize worst-case regret between actual neural recommendations.
 
     Only for the pinned offline v4 backend. Check its exact action mask and
@@ -288,6 +288,11 @@ def _robust_discard(answers, scores, *, pon_or_pass=False):
     if pon_or_pass:
         codes = [None] * 46
         codes[41], codes[45] = "碰", "过"
+    else:
+        # Declining kan/reach leaves the same local MJAI event on screen
+        # when the buttons disappear. Keep these Q values in the argmax
+        # check. Never let an optional action become a discard candidate.
+        codes.extend(["立直", None, None, None, None, "杠"])
     candidates = {}
     vectors = []
     mask = None
@@ -302,6 +307,12 @@ def _robust_discard(answers, scores, *, pon_or_pass=False):
                 require(bool(answer.get("followTile")) and len(answer["indices"]) == 2)
         else:
             require(answer["action"] == "打")
+            require(not bits & sum(1 << i for i in range(38, 42)))
+            for button, key, i in (("立直", "declinedReach", 37), ("杠", "declinedKan", 42)):
+                if declined:
+                    require(bool(bits & (1 << i)) == (button in declined))
+                    require(bool(answer.get(key)) == (button in declined))
+            require(not answer.get("declinedDraw"))
         require(mask is None or mask == bits)
         mask = bits
         values = meta.get("q_values")
@@ -310,7 +321,9 @@ def _robust_discard(answers, scores, *, pon_or_pass=False):
         require(all(type(v) in (float, int) and isfinite(v) for v in values))
         vector = dict(zip((t for i, t in enumerate(codes) if bits & (1 << i)), values))
         code = answer["action"] if pon_or_pass else answer["tile"]
-        require(code in vector and vector[code] == max(values))
+        require(
+            code in vector and vector[code] == max(values) and values.count(max(values)) == 1
+        )
         if pon_or_pass:
             require(abs(values[0] - values[1]) > 1e-6)
         require(code not in candidates or candidates[code] == answer)
@@ -326,8 +339,10 @@ def _robust_discard(answers, scores, *, pon_or_pass=False):
 def predict(bot, board, request):
     start = monotonic()
     binary = board.size == 13 and set(board.actions) == {"碰", "过"}
+    buttons = set(board.actions)
+    optional = "过" in buttons and len(buttons) > 1 and buttons <= {"过", "立直", "杠"}
     robust = getattr(bot, "local", False) and (
-        binary or (not board.actions and board.size == 14)
+        binary or ((not board.actions or optional) and board.size == 14)
     )
     answers, scores = [], []
     for trace in request.traces:
@@ -339,8 +354,12 @@ def predict(bot, board, request):
             raise Unavailable("切法对照超过时限")
     choice, note = answers[0], request.note
     if any(a != choice for a in answers[1:]):
-        choice = _robust_discard(answers, scores, pon_or_pass=binary)
+        choice = _robust_discard(
+            answers, scores, pon_or_pass=binary, declined=buttons if optional else ()
+        )
         text = "碰过评分择优" if binary else "取最大评分损失最小的舍牌"
+        if optional:
+            text = "均跳过 · 按模型评分选舍牌"
         note = ("抽样" if request.sampled else "") + f"{len(answers)}种切法分歧 · {text}"
     return {"choice": choice, "strategy": bot.label, "strategyNote": note}
 

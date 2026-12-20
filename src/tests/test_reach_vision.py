@@ -43,6 +43,43 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+    def test_identical_decline_kan_can_choose_between_white_and_south(self):
+        # Isolate the 4 relevant scores of the 9s ankan opportunity.
+        choices = [dict(action="打", tile=t, declinedKan=True) for t in ("5z", "2z")]
+        values = [[-1.0, -0.02687, -0.02451, -2.88], [-1.0, 0.01593, -0.05235, -2.98]]
+        mask = sum(1 << i for i in (26, 28, 31, 42))
+        scores = [dict(is_greedy=True, mask_bits=mask, q_values=q) for q in values]
+        buttons = ("杠", "过")
+        answer = _robust_discard(choices, scores, declined=buttons)
+        self.assertEqual(answer["tile"], "2z")
+        self.assertEqual(_robust_discard(choices, scores), answer)
+        for change in (dict(action="暗杠"), dict(declinedKan=False), dict(declinedDraw=True)):
+            with self.assertRaises(Unavailable):
+                _robust_discard(
+                    [dict(choices[0], **change), choices[1]], scores, declined=buttons
+                )
+        for invalid in (
+            dict(mask_bits=mask ^ (1 << 42) ^ (1 << 41)),
+            dict(q_values=[0, 0, 1, 1]),
+        ):
+            with self.assertRaises(Unavailable):
+                _robust_discard(choices, [dict(s, **invalid) for s in scores], declined=buttons)
+
+    def test_unanimous_decline_reach_never_overrides_reach_vote(self):
+        choices = [dict(action="打", tile=t, declinedReach=True) for t in ("5z", "2z")]
+        mask = sum(1 << i for i in (28, 31, 37))
+        scores = [
+            dict(is_greedy=True, mask_bits=mask, q_values=q)
+            for q in ([0.12, 0.14, 0.10], [0.22, 0.13, 0.10])
+        ]
+        self.assertEqual(
+            _robust_discard(choices, scores, declined={"立直", "过"})["tile"], "2z"
+        )
+        with self.assertRaises(Unavailable):
+            _robust_discard(
+                [choices[0], dict(choices[1], action="立直")], scores, declined={"立直", "过"}
+            )
+
     def test_lime_pointer_needs_a_verified_old_face_and_the_same_offer(self):
         from core.contracts import RoundEvent
 
