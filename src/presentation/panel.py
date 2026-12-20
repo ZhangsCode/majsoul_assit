@@ -200,7 +200,7 @@ class Panel(QWidget):
         self.safe = QCheckBox("对手立直时标出现物")
         self.idle = QCheckBox("等待摸牌时显示状态栏")
         self.clip = QCheckBox("短录像去反光")
-        self.clip.setToolTip("在内存中保留最近 1 秒的雀魂画面，挑选清晰牌面。切出或暂停时清空。")
+        self.clip.setToolTip("用最近 1 秒画面复核反光、手切与摸切。仅存内存，切出或暂停时清空。")
         for control in (self.info, self.safe, self.idle, self.clip):
             control.setChecked(True)
             options.addWidget(control)

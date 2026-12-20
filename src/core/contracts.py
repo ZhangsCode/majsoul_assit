@@ -65,14 +65,30 @@ class RoundEvent:
     source: int | None = None
     taken: str | None = None
     riichi: bool = False
+    tsumogiri: bool | None = None
+    dora_after_draw: bool | None = None
 
     def to_wire(self):
         data = {"step": self.step, "kind": self.kind, "seat": self.seat, "tiles": self.tiles}
         if self.kind == "discard":
-            data.update(riichi=self.riichi, tsumogiri=None)
+            data.update(riichi=self.riichi, tsumogiri=self.tsumogiri)
         if self.kind == "call":
             data.update(source=self.source, taken=self.taken)
+        if self.dora_after_draw is not None:
+            data["doraAfterDraw"] = self.dora_after_draw
         return data
+
+
+@dataclass(frozen=True, slots=True)
+class Opening:
+    """The 13 tiles and counters actually seen before the first discard."""
+
+    hand: str
+    points: tuple[int, ...]
+    sticks: int
+
+    def to_wire(self):
+        return {"hand": self.hand, "points": list(self.points), "riichiSticks": self.sticks}
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,9 +97,13 @@ class RoundLog:
 
     events: tuple[RoundEvent, ...] = ()
     ordered: bool = False
+    opening: Opening | None = None
 
     def to_wire(self):
-        return {"ordered": self.ordered, "events": [e.to_wire() for e in self.events]}
+        data = {"ordered": self.ordered, "events": [e.to_wire() for e in self.events]}
+        if self.opening:
+            data["opening"] = self.opening.to_wire()
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +143,9 @@ class Board:
             return None
         # Chi/pon remove a discard and give the caller a turn without
         # drawing. Each kan consumes one additional live-wall tile.
-        kans = sum(len(unpack(g)) == 4 for row in (self.call_groups or (self.melds,)) for g in row)
+        kans = sum(
+            len(unpack(g)) == 4 for row in (self.call_groups or (self.melds,)) for g in row
+        )
         return 70 - self.remaining - sum(len(unpack(r)) for r in self.rivers) - kans
 
     def to_wire(self) -> dict[str, Any]:

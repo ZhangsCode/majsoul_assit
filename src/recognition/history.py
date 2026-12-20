@@ -3,7 +3,7 @@
 from collections import Counter
 from dataclasses import replace
 
-from core.contracts import WINDS, Board, RoundEvent, RoundLog, unpack
+from core.contracts import WINDS, Board, Opening, RoundEvent, RoundLog, unpack
 
 
 def _groups(board, seat):
@@ -83,12 +83,121 @@ def _delta(old, new):
     return starts, calls
 
 
+def _own_cut(drawn_hand, discarded, remaining, motion, boxes):
+    """Require the complete multiset, including red fives, to balance."""
+    if Counter(drawn_hand) != Counter([*unpack(remaining), discarded]):
+        return None
+    if drawn_hand[-1] != discarded:
+        return False
+    if drawn_hand.count(discarded) == 1:
+        return True
+    return motion.own(drawn_hand, discarded, boxes) if motion is not None else None
+
+
+def _replacement(old, calls, cards):
+    """One verified kan and the exact hand after removing its consumed tiles."""
+    if len(calls) != 1:
+        return False
+    kind, seat, group, source, taken = calls[0]
+    used = Counter(unpack(group))
+    if seat or used.total() != 4 or len({t.replace("0", "5") for t in used}) != 1:
+        return False
+    if kind == "call":
+        if source is None or taken not in used or old.size != 13:
+            return False
+        used.subtract([taken])
+    else:
+        if old.size != 14:
+            return False
+        for meld in old.melds:
+            prev = Counter(unpack(meld))
+            if prev.total() == 3 and prev <= used:
+                used.subtract(prev)
+                break
+    return Counter(unpack(old.hand)) == Counter(cards[:-1]) + used
+
+
+def _identity(b):
+    return b.round, b.hand_number, b.seat, b.honba, unpack(b.dora)[0]
+
+
+def _opening(b, separated):
+    if (
+        b.remaining not in (69, 70)
+        or any(b.rivers)
+        or any(b.calls)
+        or b.melds
+        or any(b.riichi)
+        or len(unpack(b.dora)) != 1
+        or not b.points
+        or b.riichi_sticks is None
+        or sum(b.points) + 1000 * b.riichi_sticks != 100000
+    ):
+        return None
+    hand = unpack(b.hand)
+    if b.size == 13 and (b.seat != "E" or b.remaining == 70):
+        return Opening(b.hand, b.points, b.riichi_sticks)
+    if b.size == 14 and b.seat == "E" and separated and b.remaining == 69:
+        return Opening("".join(hand[:-1]), b.points, b.riichi_sticks)
+    return None
+
+
+def _mark_indicator(old, b, events):
+    """An adjacent frame must separate an open kan's reveal and draw."""
+    if not old or len(unpack(b.dora)) != len(unpack(old.dora)) + 1:
+        return
+    kans = [
+        i
+        for i, e in enumerate(events)
+        if e.kind in ("kan", "call") and len(unpack(e.tiles)) == 4
+    ]
+    if len(kans) != len(unpack(b.dora)) - 1:
+        return
+    idx = kans[-1]
+    kan = events[idx]
+    if _concealed(b, kan.seat, kan.tiles):
+        return
+    if any(e.kind != "draw" for e in events[idx + 1 :]):
+        return
+    if b.wall_gap == 0 and idx == len(events) - 1:
+        events[idx] = replace(kan, dora_after_draw=False)
+    elif (
+        b.wall_gap == old.wall_gap == 1
+        and old.call_groups == b.call_groups
+        and old.melds == b.melds
+        and old.remaining == b.remaining
+    ):
+        events[idx] = replace(kan, dora_after_draw=True)
+
+
 def _turns(counts, first):
     """Only infer interleaving for a proven uninterrupted run."""
     if first is None:
         return None
     order = [(first + i) % 4 for i in range(sum(counts))]
     return order if counts == [order.count(i) for i in range(4)] else None
+
+
+def _river_correction(old, conflict, current):
+    """Isolate one repeated OCR change. Never correct a claimed tile or a meld."""
+    if (
+        old.calls != conflict.calls
+        or old.call_groups != conflict.call_groups
+        or old.melds != conflict.melds
+        or old.rivers == conflict.rivers
+        or not 0 <= old.remaining - conflict.remaining <= 1
+        or old.dora != conflict.dora
+    ):
+        return None
+    differences = []
+    for seat, (row, new) in enumerate(zip(old.rivers, conflict.rivers)):
+        a, b = unpack(row), unpack(new)
+        if len(a) != len(b) or unpack(current.rivers[seat])[: len(b)] != b:
+            return None
+        differences.extend((seat, i, y) for i, (x, y) in enumerate(zip(a, b)) if x != y)
+    if len(differences) == 1:
+        return differences[0]
+    return None
 
 
 class RoundMemory:
@@ -103,8 +212,11 @@ class RoundMemory:
         self.next_seat = None
         self.conflict = None
         self.live = [[], [], [], []]
+        self.draw_hand = None
+        self.draw_boxes = ()
+        self.pending_motion = None
 
-    def observe(self, b: Board, stamp: float):
+    def observe(self, b: Board, stamp: float, *, separated=False, boxes=(), motion=None):
         # The entire identity must be visible. An interrupted frame is omitted,
         # never repaired with a remembered seat, hand or indicator.
         if (
@@ -118,9 +230,19 @@ class RoundMemory:
             or b.wall_gap not in (0, 1)
         ):
             return None
-        key = b.round, b.hand_number, b.seat, b.honba, unpack(b.dora)[0]
+        key = _identity(b)
         old = self.previous
-        if key != self.key or self.stamp is None or not 0 <= stamp - self.stamp < 90:
+        if self.stamp is None or not 0 <= stamp - self.stamp < 90:
+            self.clear()
+            old = None
+        elif key != self.key:
+            # In the middle of a hand, corroborate a new reading of the
+            # wind / indicator before abandoning all previously seen events.
+            if (any(b.rivers) or any(b.calls)) and (
+                not self.conflict or _identity(self.conflict) != key
+            ):
+                self.conflict = b
+                return None
             self.clear()
             old = None
         delta = None
@@ -129,17 +251,47 @@ class RoundMemory:
             if unpack(b.dora)[: len(before)] == before:
                 delta = _delta(old, b)
         if old is not None and delta is None:
+            # A moving arm can hide an entire existing meld for several
+            # frames during kakan. No legal in-hand action shrinks a player's
+            # exposed group count, or takes a discard without adding a group.
+            if b.remaining <= old.remaining and (
+                any(len(_groups(b, i)) < len(_groups(old, i)) for i in range(4))
+                or (
+                    sum(len(unpack(r)) for r in b.rivers)
+                    < sum(len(unpack(r)) for r in old.rivers)
+                    and b.calls == old.calls
+                )
+            ):
+                self.conflict = None
+                return None
             # A one-frame OCR substitution must not rewrite a whole round.
             if (
                 not self.conflict
+                or _identity(self.conflict) != key
                 or b.remaining > self.conflict.remaining
-                or unpack(b.dora)[: len(unpack(self.conflict.dora))] != unpack(self.conflict.dora)
+                or unpack(b.dora)[: len(unpack(self.conflict.dora))]
+                != unpack(self.conflict.dora)
                 or _delta(self.conflict, b) is None
             ):
                 self.conflict = b
                 return None
-            self.clear()
-            old = None
+            correction = _river_correction(old, self.conflict, b)
+            if correction:
+                seat, pos, value = correction
+                rows = list(self.log.events)
+                index = self.live[seat][pos]
+                event = rows[index]
+                # Physical pocket evidence is independent of the opponent's
+                # tile face. Our own cut may have depended on face equality.
+                rows[index] = replace(
+                    event, tiles=value, tsumogiri=event.tsumogiri if seat else None
+                )
+                self.log = replace(self.log, events=tuple(rows))
+                old = replace(old, rivers=self.conflict.rivers)
+                delta = _delta(old, b)
+            else:
+                self.clear()
+                old = None
         self.conflict = None
         if old is None:
             starts = [0] * 4
@@ -160,6 +312,16 @@ class RoundMemory:
         elif b.size == 14:
             ordered &= b.wall_gap == 1
         events = list(self.log.events)
+        opening = self.log.opening
+        if not opening and not events:
+            opening = _opening(b, separated)
+        if self.pending_motion and motion and not calls and not sum(counts):
+            at, seat, pos, seen = self.pending_motion
+            if 0 < stamp - seen < 0.45:
+                cut = motion.opponent(seat, len(_groups(b, seat)), pos)
+                if cut is not None:
+                    events[at] = replace(events[at], tsumogiri=cut)
+        self.pending_motion = None
         # Keep event indices for visible tiles. A discarded face may repeat,
         # and the riichi marker can arrive a frame after the discard itself.
         for i in range(4):
@@ -171,6 +333,8 @@ class RoundMemory:
                     events[at] = replace(events[at], riichi=True)
         step = events[-1].step if events else 0
         if calls:
+            self.draw_hand = None
+            self.draw_boxes = ()
             step += 1
             events.extend(RoundEvent(step, *c) for c in calls)
             known = (
@@ -190,9 +354,14 @@ class RoundMemory:
             # Per-player order is known. A shared step explicitly carries no
             # relative ordering across players, even though it is a JSON array.
             ordered = False
+            self.draw_hand = None
+            self.draw_boxes = ()
             if not calls:
                 step += 1
         if order is None:
+            if sum(counts):
+                self.draw_hand = None
+                self.draw_boxes = ()
             order = [s for s in range(4) for _ in range(counts[s])]
             if order and self.next_seat is not None:
                 ordered = False
@@ -202,20 +371,99 @@ class RoundMemory:
                 step += 1
             flag = bool(b.riichi_at and b.riichi_at[seat] == pos)
             self.live[seat].append(len(events))
-            events.append(RoundEvent(step, "discard", seat, rivers[seat][pos], riichi=flag))
+            tile = rivers[seat][pos]
+            cut = None
+            if old is not None and not ambiguous:
+                previous = events[-1] if events else None
+                if (
+                    previous
+                    and previous.kind == "call"
+                    and previous.seat == seat
+                    and len(unpack(previous.tiles)) == 3
+                ):
+                    cut = False
+                elif (
+                    old.riichi[seat]
+                    and not flag
+                    and old.riichi_at
+                    and old.riichi_at[seat] is not None
+                ):
+                    cut = True
+                elif seat == 0 and self.draw_hand and counts[0] == 1 and b.size == 13:
+                    cut = _own_cut(
+                        self.draw_hand,
+                        tile,
+                        b.hand,
+                        motion if len(order) == 1 and stamp - self.stamp <= 1.1 else None,
+                        self.draw_boxes,
+                    )
+                elif (
+                    seat
+                    and motion
+                    and not calls
+                    and len(order) == 1
+                    and stamp - self.stamp <= 1.1
+                    and (events or any(old.rivers) or any(old.calls))
+                ):
+                    # The dealer's opening 14 can be auto-sorted together.
+                    # The end of that row is not a separated draw.
+                    cut = motion.opponent(seat, len(_groups(b, seat)), pos)
+                    if cut is None:
+                        self.pending_motion = (len(events), seat, pos, stamp)
+            if seat == 0:
+                self.draw_hand = None
+                self.draw_boxes = ()
+            events.append(RoundEvent(step, "discard", seat, tile, riichi=flag, tsumogiri=cut))
             starts[seat] += 1
         if order:
             last = b.last.seat if b.last else (None if ambiguous else order[-1])
             self.next_seat = None if last is None else (last + 1) % 4
-        if old and old.size == 13 and b.size == 14 and not counts[0] and old.melds == b.melds:
+        if b.size == 14 and b.wall_gap == 1 and not counts[0] and not self.draw_hand:
             cards = unpack(b.hand)
-            if cards[:-1] == unpack(old.hand) and b.remaining < old.remaining:
+            # The wall can decrement one frame before the separated tile lands.
+            before = (
+                old
+                and old.size == 13
+                and old.melds == b.melds
+                and cards[:-1] == unpack(old.hand)
+            )
+            prior = events[-1] if events else None
+            after_call = (
+                prior
+                and prior.kind == "call"
+                and prior.seat == 0
+                and len(unpack(prior.tiles)) == 3
+            )
+            normal = (
+                before
+                and not after_call
+                and self.next_seat in (0, None)
+                and (b.remaining < old.remaining or (separated and old.wall_gap == 1))
+            )
+            replacement = (
+                old
+                and separated
+                and not order
+                and b.remaining < old.remaining
+                and _replacement(old, calls, cards)
+            )
+            first = (
+                opening
+                and not events
+                and b.seat == "E"
+                and separated
+                and unpack(opening.hand) == cards[:-1]
+            )
+            if normal or replacement or first:
+                self.draw_hand = cards
+                self.draw_boxes = tuple(boxes) if separated else ()
                 events.append(RoundEvent(step + 1, "draw", 0, cards[-1]))
+        _mark_indicator(old, b, events)
         if len(events) > 192:
             self.clear()
             return None
         self.key = key
         self.previous = replace(b, history=None)
         self.stamp = stamp
-        self.log = RoundLog(tuple(events), ordered)
+        self.log = RoundLog(tuple(events), ordered, opening)
         return self.log

@@ -77,6 +77,16 @@ def validate_observation(obs: Observation, width: int, height: int) -> None:
             )
     if board.history is not None:
         require(len(board.history.events) <= 192 and type(board.history.ordered) is bool)
+        opening = board.history.opening
+        if opening is not None:
+            require(len(unpack(opening.hand)) == 13 and len(opening.points) == 4)
+            require(type(opening.sticks) is int and 0 <= opening.sticks <= 99)
+            require(
+                all(
+                    type(x) is int and 0 <= x <= 100000 and x % 100 == 0 for x in opening.points
+                )
+            )
+            require(sum(opening.points) + 1000 * opening.sticks == 100000)
         last_step = 0
         for event in board.history.events:
             require(type(event.step) is int and event.step >= max(1, last_step))
@@ -86,7 +96,21 @@ def validate_observation(obs: Observation, width: int, height: int) -> None:
             require(
                 len(unpack(event.tiles)) in ((3, 4) if event.kind in ("call", "kan") else (1,))
             )
-            require(type(event.riichi) is bool and (not event.riichi or event.kind == "discard"))
+            require(
+                type(event.riichi) is bool and (not event.riichi or event.kind == "discard")
+            )
+            require(
+                event.tsumogiri is None
+                or (event.kind == "discard" and type(event.tsumogiri) is bool)
+            )
+            require(
+                event.dora_after_draw is None
+                or (
+                    type(event.dora_after_draw) is bool
+                    and event.kind in ("call", "kan")
+                    and len(unpack(event.tiles)) == 4
+                )
+            )
             require(
                 (event.source is None and event.taken is None)
                 or (

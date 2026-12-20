@@ -1,6 +1,7 @@
 """View text only. No Qt, subprocess or recognition imports."""
 
 from core.contracts import SEATS, WINDS, Analysis
+from core.mjai import Incomplete, replay
 
 
 def tile_name(tile):
@@ -156,6 +157,17 @@ def journal_text(board):
     lines = []
     if board.history:
         lines.append("按出牌顺序记录" if board.history.ordered else "仅确认各家内部顺序")
+        discards = [e for e in board.history.events if e.kind == "discard"]
+        if discards:
+            known = sum(e.tsumogiri is not None for e in discards)
+            lines.append(
+                f"出牌方式已确认 {known}/{len(discards)}    摸＝摸切   手＝手切   ?＝未确认"
+            )
+        try:
+            data = replay(board)
+            lines.append(f"MJAI 已核对至当前画面，共 {len(data.events)} 个事件")
+        except Incomplete as exc:
+            lines.append(f"MJAI 待核   {exc}")
         if board.history.ordered:
             recent = [
                 SEATS[e.seat] + tile_name(e.tiles)
@@ -166,11 +178,15 @@ def journal_text(board):
                 lines.append("最近弃牌   " + " → ".join(recent[-5:]))
         for i, seat in enumerate(SEATS):
             tiles = [
-                tile_name(e.tiles) + ("¹" if e.riichi else "")
-                for e in board.history.events
-                if e.kind == "discard" and e.seat == i
+                tile_name(e.tiles)
+                + ("¹" if e.riichi else "")
+                + {True: "摸", False: "手", None: "?"}[e.tsumogiri]
+                for e in discards
+                if e.seat == i
             ]
-            lines.append(seat + "   " + (" ".join(tiles) or "—"))
+            lines.append(seat + "   " + (" ".join(tiles[:6]) or "—"))
+            for j in range(6, len(tiles), 6):
+                lines.append("          " + " ".join(tiles[j : j + 6]))
         if any(e.riichi for e in board.history.events):
             lines.append("¹ 为立直横牌")
         for event in board.history.events:

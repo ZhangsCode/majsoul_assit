@@ -387,4 +387,6 @@ def recognize_frame(im, *, history=()):
         choice_uncertain=unclear,
         river_boxes=river_boxes,
         meld_boxes=meld_boxes,
+        table_scale=scale,
+        table_top=top,
     )

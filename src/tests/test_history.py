@@ -4,7 +4,7 @@ from dataclasses import replace
 import json
 import unittest
 
-from core.contracts import Board, Discard, Issue, RoundEvent, RoundLog, unpack
+from core.contracts import Board, Discard, Issue, Opening, RoundEvent, RoundLog, unpack
 from decision.jianyang.snapshot import board_from_state
 from recognition.history import RoundMemory
 from presentation.text import journal_text, round_text, scores_text
@@ -30,6 +30,9 @@ def frame(rows=("", "", "", ""), **opts):
     return replace(EAST, rivers=rows, **defaults)
 
 
+FRESH = RoundLog((), True, Opening(EAST.hand, EAST.points, 0))
+
+
 def groups(seat, tile):
     return dict(
         calls=tuple(tile if s == seat else "" for s in range(4)),
@@ -49,6 +52,7 @@ class TestRoundMemory(unittest.TestCase):
     def test_dealer_turns_and_duplicate_frames(self):
         for i, seat in enumerate("ESWN"):
             with self.subTest(seat=seat):
+                self.reader.clear()
                 b = frame(("1m", "2s", "3p", "4z"), seat=seat)
                 log = self.see(b)
                 self.assertTrue(log.ordered)
@@ -95,12 +99,14 @@ class TestRoundMemory(unittest.TestCase):
         self.assertEqual([e.step for e in log.events], list(range(1, 89)))
         discards = [e for e in log.events if e.kind == "discard"]
         self.assertEqual([e.tiles for e in discards], deck[:70])
-        self.assertTrue(all(e.to_wire()["tsumogiri"] is None for e in discards))
+        for e in discards:
+            expected = True if e.seat == 0 and e.tiles not in unpack(EAST.hand) else None
+            self.assertIs(e.to_wire()["tsumogiri"], expected)
         final = replace(board, history=log)
         request = {"version": 1, "id": 999, "state": final.to_wire()}
         self.assertLess(len(json.dumps(request, separators=(",", ":")).encode()), 32768)
         self.assertEqual(board_from_state(request["state"]), final)
-        self.assertEqual(self.see(frame(hand_number=2, seat="N")), RoundLog((), True))
+        self.assertEqual(self.see(frame(hand_number=2, seat="N")), FRESH)
 
     def test_incomplete_frame_is_never_a_draw(self):
         self.see(frame())
@@ -120,7 +126,7 @@ class TestRoundMemory(unittest.TestCase):
         log = self.see(after)
         self.assertTrue(log.ordered)
         self.assertEqual(log.events[-2], RoundEvent(6, "call", 1, "123m", 0, "1m"))
-        self.assertEqual(log.events[-1], RoundEvent(7, "discard", 1, "1z"))
+        self.assertEqual(log.events[-1], RoundEvent(7, "discard", 1, "1z", tsumogiri=False))
         self.assertEqual(self.see(after), log)
         self.assertEqual([e.tiles for e in log.events if e.seat == 0], ["1m", "1m"])
         self.assertIn("下家鸣了自家的一万", journal_text(replace(after, history=log)))
@@ -220,9 +226,9 @@ class TestRoundMemory(unittest.TestCase):
         ):
             self.reader.clear()
             self.see(start)
-            self.assertEqual(self.see(frame(**changes)), RoundLog((), True))
+            self.assertEqual(self.see(frame(**changes)), FRESH)
         self.see(start)
         self.stamp += 100
-        self.assertEqual(self.see(frame()), RoundLog((), True))
+        self.assertEqual(self.see(frame()), FRESH)
         self.see(start)
-        self.assertEqual(self.reader.observe(frame(), 0.1), RoundLog((), True))
+        self.assertEqual(self.reader.observe(frame(), 0.1), FRESH)

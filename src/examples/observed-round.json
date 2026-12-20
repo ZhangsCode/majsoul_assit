@@ -1,0 +1,184 @@
+{
+  "hand": "22056m78p1289s44z",
+  "melds": [],
+  "concealedKan": [],
+  "round": "E",
+  "seat": "E",
+  "rivers": [
+    "5p",
+    "51m9s",
+    "2s3m",
+    "2p8s"
+  ],
+  "calls": [
+    "",
+    "222p222z",
+    "",
+    ""
+  ],
+  "riichi": [
+    false,
+    false,
+    false,
+    false
+  ],
+  "dora": "7z",
+  "actions": [],
+  "last": null,
+  "warnings": [],
+  "handNumber": 1,
+  "remaining": 61,
+  "points": [
+    25000,
+    25000,
+    25000,
+    25000
+  ],
+  "riichiSticks": 0,
+  "honba": 0,
+  "eastOnly": true,
+  "callGroups": [
+    [],
+    [
+      "222p",
+      "222z"
+    ],
+    [],
+    []
+  ],
+  "riichiAt": [
+    null,
+    null,
+    null,
+    null
+  ],
+  "history": {
+    "ordered": true,
+    "events": [
+      {
+        "step": 1,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "4z"
+      },
+      {
+        "step": 2,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "2p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 3,
+        "kind": "call",
+        "seat": 1,
+        "tiles": "222p",
+        "source": 0,
+        "taken": "2p"
+      },
+      {
+        "step": 4,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "5m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 5,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "2s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 6,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "2p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 7,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "1s"
+      },
+      {
+        "step": 8,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "5p",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 9,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "1m",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 10,
+        "kind": "discard",
+        "seat": 2,
+        "tiles": "3m",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 11,
+        "kind": "discard",
+        "seat": 3,
+        "tiles": "8s",
+        "riichi": false,
+        "tsumogiri": false
+      },
+      {
+        "step": 12,
+        "kind": "draw",
+        "seat": 0,
+        "tiles": "2z"
+      },
+      {
+        "step": 13,
+        "kind": "discard",
+        "seat": 0,
+        "tiles": "2z",
+        "riichi": false,
+        "tsumogiri": true
+      },
+      {
+        "step": 14,
+        "kind": "call",
+        "seat": 1,
+        "tiles": "222z",
+        "source": 0,
+        "taken": "2z"
+      },
+      {
+        "step": 15,
+        "kind": "discard",
+        "seat": 1,
+        "tiles": "9s",
+        "riichi": false,
+        "tsumogiri": false
+      }
+    ],
+    "opening": {
+      "hand": "2m2m0m5m6m2p5p7p8p2s8s9s4z",
+      "points": [
+        25000,
+        25000,
+        25000,
+        25000
+      ],
+      "riichiSticks": 0
+    }
+  }
+}

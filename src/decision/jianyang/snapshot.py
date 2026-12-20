@@ -3,53 +3,8 @@
 from collections import Counter
 from types import SimpleNamespace
 
-from core.contracts import WINDS, Board, Discard, Issue, RoundEvent, RoundLog, unpack
-
-
-def board_from_state(s):
-    history = s.get("history")
-    log = None
-    if history:
-        log = RoundLog(
-            tuple(
-                RoundEvent(
-                    e["step"],
-                    e["kind"],
-                    e["seat"],
-                    e["tiles"],
-                    e.get("source"),
-                    e.get("taken"),
-                    e.get("riichi", False),
-                )
-                for e in history["events"]
-            ),
-            history["ordered"],
-        )
-    return Board(
-        hand=s["hand"],
-        melds=tuple(s["melds"]),
-        concealed_kan=tuple(s["concealedKan"]),
-        round=s["round"],
-        seat=s["seat"],
-        rivers=tuple(s["rivers"]),
-        calls=tuple(s["calls"]),
-        riichi=tuple(s["riichi"]),
-        dora=s["dora"],
-        actions=tuple(s["actions"]),
-        last=Discard(**s["last"]) if s["last"] else None,
-        warnings=tuple(
-            Issue(w["kind"], w.get("seat"), tuple(w.get("indices", ()))) for w in s["warnings"]
-        ),
-        hand_number=s.get("handNumber"),
-        remaining=s.get("remaining"),
-        points=tuple(s["points"]) if s.get("points") else None,
-        riichi_sticks=s.get("riichiSticks"),
-        honba=s.get("honba"),
-        east_only=s.get("eastOnly"),
-        call_groups=tuple(tuple(g) for g in s.get("callGroups", ())),
-        riichi_at=tuple(s.get("riichiAt", ())),
-        history=log,
-    )
+from core.contracts import WINDS, Board, unpack
+from core.wire import board_from_state
 
 
 def face(code):

@@ -6,6 +6,7 @@ import numpy as np
 from core.contracts import SEATS, Board, Discard, Layout, Observation, unpack
 
 from .actions import Buttons
+from .discards import DiscardMotion, separate_draw
 from .history import RoundMemory
 from .settlement import read_settlement
 from .table import recognize_frame
@@ -64,7 +65,9 @@ class TableReader:
                 self.interrupt()
                 return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
         try:
-            data = recognize_frame(frame, history=history) if history else recognize_frame(frame)
+            data = (
+                recognize_frame(frame, history=history) if history else recognize_frame(frame)
+            )
         except ValueError:
             self.interrupt()
             return Observation(status="等待清晰牌桌")
@@ -75,7 +78,9 @@ class TableReader:
         marks = {}
         last = None
         status = ""
-        if size not in (13, 14) or any(w.kind == "meld" and w.seat == 0 for w in data["warnings"]):
+        if size not in (13, 14) or any(
+            w.kind == "meld" and w.seat == 0 for w in data["warnings"]
+        ):
             status = "副露待确认"
         elif (
             not boxes
@@ -102,7 +107,11 @@ class TableReader:
                     status = (
                         "光圈与末张不一致，等待复核"
                         if conflict
-                        else f"没看清{SEATS[glow['seat']]}刚打的牌" if glow else "没看清谁刚出了牌"
+                        else (
+                            f"没看清{SEATS[glow['seat']]}刚打的牌"
+                            if glow
+                            else "没看清谁刚出了牌"
+                        )
                     )
             if (
                 active == {"过"}
@@ -140,7 +149,11 @@ class TableReader:
         # A missed action highlight prevents a decision. It does not erase a
         # clear river observed just before another player claims its last tile.
         if trustworthy_tiles:
-            board = replace(board, history=self.memory.observe(board, stamp))
+            motion = DiscardMotion(frame, history, data) if history else None
+            log = self.memory.observe(
+                board, stamp, separated=separate_draw(boxes), boxes=boxes, motion=motion
+            )
+            board = replace(board, history=log)
         layout = Layout(
             boxes,
             marks,
