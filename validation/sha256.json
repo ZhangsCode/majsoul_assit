@@ -20,8 +20,8 @@
   "frames/decline-kan.png": "9542b680c0187d7ea0535f20b47b24c355fdbd9a1402b9f4e7850be28acdfdfa",
   "frames/dim-4p.png": "457f6f3386fee91d71757a3db20d1b3cef55ce1f6f7b1fdcd20ba629f3b3891c",
   "frames/double-dora.png": "9a8ff80871442d815711df8ac7e2ff72af1b1be58aaa3e0b2f0774173db67e40",
-  "frames/left-six.png": "0ea8dd79d10b805af86779216a124c7be954f319fe80e45fde649057e73bd7eb",
   "frames/late-melds.png": "17ea341cabec21d86ffa43e11cb0fd8bed88bd9cbbb19b483099906d4597fcdd",
+  "frames/left-six.png": "0ea8dd79d10b805af86779216a124c7be954f319fe80e45fde649057e73bd7eb",
   "frames/meld-wait.png": "fe5f0af48362c1f77e83d857fd4eacc6734f7bd732f07aa4537dd828f389db54",
   "frames/nine-terminals.png": "5bc0d50ac029668b7584f8ed5ff26f45034705abff50044844f7ab2f61c081ed",
   "frames/north-dora.png": "f104d4143af68fb61a25c576366e87d71aacd5eb88ebd5acfef12363ab07340f",
@@ -36,5 +36,11 @@
   "reference/hu.png": "5f776528462559c30baffb74a4f0202b5858f23defabbe5ffd1d6d78373010ba",
   "reference/liqi.png": "ae6fe3f290c5b9202d4c76df0c3ab0810618730368afe04b660601762ad2d2e4",
   "reference/tiaoguo.png": "389b20b878839660e1b8d0f10f594d557aa049642c9bc0bd774aae945d51db6b",
-  "reference/zimo.png": "c64b1a560ced08f54b46e28faff6af8c1d553bf662a60c8cb17283da4b750604"
+  "reference/zimo.png": "c64b1a560ced08f54b46e28faff6af8c1d553bf662a60c8cb17283da4b750604",
+  "settlement/bond.png": "772368774fefd2a5fb45f4376dc7690954a6c70bc42b6af04b5091a148a0caa2",
+  "settlement/rank-progress.png": "c5010a9ca723d16f99f86ff6a3cbef1b9ac657814d4130b7a5215b8805a971a0",
+  "settlement/ranking.png": "95894fa889de5b9b738d634dec9961c4716d9b2e3c746a2e79eecb0a68db2601",
+  "settlement/rematch-dialog.png": "42e58e2292819b4367847e9390164ce6b4df59c8dc5eae883ef87df88eee7d9b",
+  "settlement/rematch.png": "9bb134f8d27cb060e799088ec4eab4c03d303666c452e9e26614fa677c78121c",
+  "settlement/reward.png": "324aa35d633a7005b866e098f35fba58f78d73fd273b46940afc9a3f85770639"
 }

@@ -269,6 +269,8 @@ class Session(QObject):
             return
         self.shown_at = stamp
         result = future.result()
+        if isinstance(result, Analysis) and result.observation.settlement:
+            self.clip.clear()
         if isinstance(result, Analysis) and result.observation.modal:
             self.clip.clear()
             self.hold_input("等待弹窗关闭")

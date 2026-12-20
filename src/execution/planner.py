@@ -4,7 +4,8 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from statistics import median
 
-from core.contracts import Analysis, Board, Box, unpack
+from core.contracts import Analysis, Board, Box, Settlement, unpack
+from recognition.settlement import AGAIN, MATCH
 
 from .guards import (
     CALLS,
@@ -27,7 +28,9 @@ SELECT_MAX = 1.65
 
 
 def group_keys(board):
-    return Counter((tuple(sorted(unpack(m))), c) for m, c in zip(board.melds, board.concealed_kan))
+    return Counter(
+        (tuple(sorted(unpack(m))), c) for m, c in zip(board.melds, board.concealed_kan)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +141,45 @@ class Pending:
     can_confirm: bool = False
 
 
+def same_page(a, b):
+    """Ignore sparkles and moving numbers on the same results page."""
+    if a.action != b.action or len(a.page) != len(b.page):
+        return False
+    if not a.page:
+        return True
+    changed = sum(abs(x - y) > 24 for x, y in zip(a.page, b.page))
+    return changed < 0.075 * len(a.page)
+
+
+@dataclass(frozen=True, slots=True)
+class SettlementStep:
+    target: Settlement
+    kind = "settlement"
+    confirm = False
+
+    @property
+    def point(self):
+        return self.target.point
+
+    @property
+    def label(self):
+        return self.target.action
+
+    @property
+    def key(self):
+        return self.kind, self.label
+
+    def matches(self, target, height):
+        return bool(
+            target
+            and same_page(self.target, target)
+            and all(
+                abs(x - y) <= max(3, round(height * 0.008))
+                for x, y in zip(self.point, target.point)
+            )
+        )
+
+
 class Planner:
     def __init__(self):
         self.reset()
@@ -149,11 +191,15 @@ class Planner:
         self.current = None
         self.last_sent = None
         self.last_discard = None
+        self.last_page = None
+        self.page_candidate = None
         self.note = "等待清晰牌桌"
 
     def interrupt(self, note, *, uncertain=None):
         """Forget a stale sequence but remember the last possibly submitted event."""
-        if uncertain is not None:
+        if isinstance(uncertain, SettlementStep):
+            self.last_page = uncertain.target
+        elif uncertain is not None:
             self.last_sent = self._event(uncertain)
             self.last_discard = None
         self.pending = None
@@ -163,13 +209,18 @@ class Planner:
         if invalidate_selection and self.pending:
             self.pending.can_confirm = False
         self.previous = None
+        self.page_candidate = None
         self.offered = None
         self.current = None
         self.note = note
 
-    def sent(self, step: Step, now: float):
+    def sent(self, step: Step | SettlementStep, now: float):
         if step is not self.offered:
             raise ValueError("点击已失效")
+        if isinstance(step, SettlementStep):
+            self.last_page = step.target
+            self.cancel_offer("已点" + step.label + "，等待翻页")
+            return
         if step.confirm:
             if (
                 not self.pending
@@ -365,7 +416,11 @@ class Planner:
                 self.pending = None
                 return self._ordinary(result, b, lay)
             need(
-                same_winds and same_hand and not b.actions and not lay.choices and not b.riichi[0],
+                same_winds
+                and same_hand
+                and not b.actions
+                and not lay.choices
+                and not b.riichi[0],
                 "等候选牌",
             )
             need(result.reply.get("ok") and result.reply.get("action") == "打", "等待舍牌复核")
@@ -398,8 +453,39 @@ class Planner:
         self.pending = None
         return self._ordinary(result, b, lay)
 
+    def _settlement(self, target, size, stamp):
+        previous = self.page_candidate
+        self.pending = self.last_sent = self.last_discard = None
+        self.cancel_offer("复核" + target.action)
+        if self.last_page:
+            if self.last_page.action == MATCH:
+                self.note = "等待新对局"
+                return None
+            if self.last_page.action == AGAIN and target.action != MATCH:
+                self.note = "等待续局确认框"
+                return None
+            if same_page(self.last_page, target):
+                self.note = "已操作，等待翻页"
+                return None
+        if previous:
+            step, old_size, old_stamp = previous
+            if (
+                old_size == size
+                and CONFIRM_MIN <= stamp - old_stamp <= CONFIRM_MAX
+                and step.matches(target, size[1])
+            ):
+                self.offered = SettlementStep(target)
+                self.note = "正在核对" + target.action
+                return self.offered
+        self.page_candidate = SettlementStep(target), size, stamp
+        return None
+
     def observe(self, result: Analysis, size, stamp: float, *, pointer_clear=False):
         """Offer at most one step after two fresh, agreeing, distinct frames."""
+        obs = result.observation
+        if obs.settlement and not obs.modal and obs.board is None:
+            return self._settlement(obs.settlement, size, stamp)
+        self.page_candidate = None
         if self.pending:
             age = stamp - self.pending.started
             if age < 0:
@@ -410,6 +496,7 @@ class Planner:
         width, height = size
         try:
             b, lay = table(result, width, height)
+            self.last_page = None
             step = self._selection(result, b, lay, stamp, pointer_clear)
             if step is None and self.pending and self.pending.can_confirm and age >= SELECT_MIN:
                 self.cancel_offer("等待选牌动画")

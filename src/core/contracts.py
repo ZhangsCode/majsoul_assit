@@ -174,6 +174,16 @@ class Layout:
 
 
 @dataclass(frozen=True, slots=True)
+class Settlement:
+    """Local, visible end-of-match target. Never part of a decision request."""
+
+    action: str
+    point: tuple[int, int]
+    # Tiny, blurred sample for detecting transitions between identical buttons.
+    page: bytes = field(default=b"", compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Observation:
     """A nonempty status blocks the engine, even if some fields were read."""
 
@@ -181,6 +191,7 @@ class Observation:
     layout: Layout = field(default_factory=Layout)
     status: str = ""
     modal: bool = False
+    settlement: Settlement | None = None
 
 
 @dataclass(frozen=True, slots=True)

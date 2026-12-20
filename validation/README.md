@@ -1,5 +1,7 @@
 # 用截图复现牌桌识别和决策
 
+[终局专项测试](../src/tests/test_settlement.py) 依次回放[排名](settlement/ranking.png)、[段位](settlement/rank-progress.png)、[获得奖励](settlement/reward.png)、[羁绊](settlement/bond.png)、[再来一场](settlement/rematch.png)和[续局弹窗](settlement/rematch-dialog.png)。六张图单独放在 `settlement/`，与牌桌共用校验清单，排名页额外覆盖四家名称。15 种宽度各检查带标题栏和纯客户区，再核对两种 16∶9 尺寸的居中裁剪与拉伸。测试还覆盖同页重复显示、跳过奖励、遮挡、F8 取消与点击前换页。截图也用于生成特征，不能据此估计不同皮肤的识别率。
+
 本目录包含 16 张完整牌桌、计分盘特写、供托与本场特写，以及点击特效和倒计时的局部截图。按下表逐项查看画面，或在 Windows 上直接运行回归程序。所有公开测试输入来自仓库，不用启动游戏，模拟操作只发给内存中的 Qt 测试窗口。
 
 ## 从项目根目录运行

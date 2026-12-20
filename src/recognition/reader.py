@@ -7,6 +7,7 @@ from core.contracts import SEATS, Board, Discard, Layout, Observation, unpack
 
 from .actions import Buttons
 from .history import RoundMemory
+from .settlement import read_settlement
 from .table import recognize_frame
 from .tracking import Timeline, glow_evidence
 
@@ -54,14 +55,14 @@ class TableReader:
         return self.read_clip(frame, stamp, ())
 
     def read_clip(self, frame: np.ndarray, stamp: float, history) -> Observation:
-        if (
-            isinstance(frame, np.ndarray)
-            and frame.ndim == 3
-            and frame.shape[2] == 3
-            and _modal(frame)
-        ):
-            self.interrupt()
-            return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
+        if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] == 3:
+            target = read_settlement(frame)
+            if target:
+                self.reset()
+                return Observation(status=target.action, settlement=target)
+            if _modal(frame):
+                self.interrupt()
+                return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
         try:
             data = recognize_frame(frame, history=history) if history else recognize_frame(frame)
         except ValueError:

@@ -36,6 +36,7 @@ DOCS = (
     "docs/readings.png",
     "docs/kan-comparison.png",
     "docs/sequence.png",
+    "docs/settlement.png",
 )
 MODS = {
     "core",
@@ -72,7 +73,7 @@ def validation_files():
         )
     ]
     for name, checksum in json.loads((folder / "sha256.json").read_text("utf8")).items():
-        if not re.fullmatch(r"(frames|details|reference)/[a-zA-Z0-9_.-]+\.png", name):
+        if not re.fullmatch(r"(frames|details|reference|settlement)/[a-zA-Z0-9_.-]+\.png", name):
             raise ValueError(name)
         file = folder / name
         if file.is_symlink() or not file.resolve().is_relative_to(folder.resolve()):

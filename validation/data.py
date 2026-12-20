@@ -45,7 +45,7 @@ def check_assets():
     expected = json.loads((DATA / "sha256.json").read_text("utf8"))
     actual = {
         file.relative_to(DATA).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-        for directory in ("frames", "details", "reference")
+        for directory in ("frames", "details", "reference", "settlement")
         for file in (DATA / directory).glob("*.png")
     }
     if expected != actual:
@@ -55,8 +55,9 @@ def check_assets():
         raise ValueError(f"Image manifest mismatch: {diff}")
     if set(CASES) != {p.stem for p in (DATA / "frames").glob("*.png")}:
         raise ValueError("Every screenshot needs exactly one case.")
-    for name, case in CASES.items():
-        path = DATA / "frames" / (name + ".png")
+    tables = [(DATA / "frames" / (name + ".png"), case) for name, case in CASES.items()]
+    pages = [(p, {}) for p in (DATA / "settlement").glob("*.png")]
+    for path, case in tables + pages:
         with Image.open(path) as im:
             if im.mode != "RGB" or im.info or im.n_frames != 1:
                 raise ValueError(f"Unreviewed image format or metadata in {path.name}")
@@ -66,7 +67,15 @@ def check_assets():
                 continue
             if im.size != (1920, 1032):
                 raise ValueError(path)
-            for rect in MASKS:
+            masks = MASKS
+            if path.stem == "ranking":
+                masks += (
+                    (813, 205, 1260, 256),
+                    (950, 413, 1284, 456),
+                    (1030, 580, 1370, 622),
+                    (1128, 747, 1488, 789),
+                )
+            for rect in masks:
                 if im.crop(rect).getcolors(1) != [
                     ((rect[2] - rect[0]) * (rect[3] - rect[1]), (28, 46, 66))
                 ]:

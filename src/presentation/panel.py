@@ -174,12 +174,12 @@ class Panel(QWidget):
         auto_layout.setSpacing(4)
         mode = QHBoxLayout()
         self.auto = QCheckBox("自动打牌")
-        self.auto.setToolTip("按 F8 开关自动打牌。切出时不点击，回到雀魂后自动继续。")
+        self.auto.setToolTip("F8 开关自动打牌、结算和再来一场。切出暂停点击，切回后继续。")
         self.auto.toggled.connect(self.autoChanged.emit)
         mode.addWidget(self.auto)
         mode.addStretch()
         mode.addWidget(label("F8  开关", "key"))
-        self.mode_note = label("F8 开启或关闭。切出暂停点击，切回后自动继续。", wrap=True)
+        self.mode_note = label("F8 开关自动打牌。开启后会自动结算并再来一场。", wrap=True)
         auto_layout.addLayout(mode)
         auto_layout.addWidget(self.mode_note)
         layout.addWidget(self.controls)
@@ -401,7 +401,10 @@ class Panel(QWidget):
             self.title.setText(message)
             self.note.setText("本帧没有可用的操作建议。")
             obs = result.observation
-            needs_input = obs.modal or bool(obs.board and obs.board.actions)
+            if obs.settlement:
+                self.last_action = ""
+                self.note.setText("按 F8 可停止自动续局。" if self.active else "仅提示，请手动点击。")
+            needs_input = obs.modal or obs.settlement or bool(obs.board and obs.board.actions)
             if (
                 visible
                 or needs_input

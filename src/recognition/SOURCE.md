@@ -16,3 +16,7 @@
 `win_features.npz` 中两组局部灰度特征与两组底板和笔画颜色分区特征来源于 [747929791/majsoul_wrapper](https://github.com/747929791/majsoul_wrapper/tree/d1667d527c3f8c44b37654deec8de46dad9d7f1f/action/template) 的 `hu.png` 和 `zimo.png`。版权归 Yue Qin，MIT 许可全文见 [LICENSE-majsoul_wrapper](LICENSE-majsoul_wrapper)。使用 [build_win_features.py](../tools/build_win_features.py) 可从[随包的参考目录](../../validation/reference) 或上述固定版本的本地模板目录重新生成特征，脚本先核对两张源图的 SHA-256。
 
 执行部分参考该项目将动作按钮和二次组合分步处理的思路，实际定位使用当前帧的手牌框、按钮匹配和菜单识别。无需安装或运行该项目，应用不会连接其网络模块。
+
+## 终局控件
+
+[生成脚本](../tools/build_settlement_features.py) 从[脱敏终局画面](../../validation/settlement)提取八处固定字形，保存在 `settlement_features.npz`。从项目根目录运行 `python -B -E src/tools/build_settlement_features.py` 即可重建。运行时只需要特征文件。游戏字形的权利归原权利人所有。

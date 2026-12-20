@@ -36,7 +36,7 @@ class Pipeline:
                 obs = read_clip(frame, stamp, history)
             else:
                 obs = self.reader.read(frame, stamp)
-            if obs.modal or obs.status or obs.board is None:
+            if obs.modal or obs.settlement or obs.status or obs.board is None:
                 return unavailable(obs, obs.status or "等待清晰牌桌")
             validate_observation(obs, frame.shape[1], frame.shape[0])
         except Exception as exc:
