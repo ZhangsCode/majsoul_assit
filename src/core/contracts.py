@@ -131,6 +131,8 @@ class Board:
     call_groups: tuple[tuple[str, ...], ...] = ()
     riichi_at: tuple[int | None, ...] = ()
     history: RoundLog | None = None
+    # Relative seat and compact group. Both face-down ends must be visible.
+    opponent_ankan: tuple[tuple[int, str], ...] = ()
 
     @property
     def size(self) -> int:
@@ -172,6 +174,11 @@ class Board:
             "callGroups": [list(groups) for groups in self.call_groups],
             "riichiAt": list(self.riichi_at),
             "history": self.history.to_wire() if self.history is not None else None,
+            **(
+                {"opponentAnkan": [list(pair) for pair in self.opponent_ankan]}
+                if self.opponent_ankan
+                else {}
+            ),
         }
 
 
@@ -222,6 +229,7 @@ class Analysis:
     reply: Reply
     # Display-only cue supplied by the local executor, never by a child engine.
     selection: Choice | None = None
+    continuation: bool = False  # Executor is following a previously submitted decision.
 
 
 class Recognizer(Protocol):

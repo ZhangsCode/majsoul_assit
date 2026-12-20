@@ -157,6 +157,18 @@ def number(cells, group):
     value = 0
     for cell in cells:
         ranks = candidates(cell, group)
+        if group == "score" and cell.size and (not ranks or ranks[0][1] < 0.63):
+            # A stroke of the adjacent digit (notably 4 in 21400) can
+            # bleed into a narrow 1. Only trim an isolated edge column,
+            # separated by at least two clear pixels from the main glyph.
+            ink = cell > max(54, round(0.42 * int(cell.max())))
+            for edge in (ink, ink[:, ::-1]):
+                if 0 < edge[:, 0].sum() <= 4 and not edge[:, 1:3].any():
+                    trimmed = cell[:, 1:] if edge is ink else cell[:, :-1]
+                    retry = candidates(trimmed, group)
+                    if retry and retry[0][1] > 0.88 and retry[0][1] - retry[1][1] > 0.10:
+                        ranks = retry
+                    break
         if not ranks:
             return None
         (best, quality), (_, other) = ranks

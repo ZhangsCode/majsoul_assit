@@ -139,3 +139,13 @@ python -B -E validation\verify.py --full
 [浅色终局](details/pale-end.png)仅保留 200 × 86 的标题区域。由[结算测试](../src/tests/test_settlement.py)放回单按钮、双按钮样本，再做 15 种分辨率检查。将任一字或确认按钮遮挡时应拒绝操作。
 
 [碰中](../src/examples/mortal-pon.json)和[上家三索](../src/examples/mortal-cuts.json)仅含结构化牌局数据。在 `src` 下执行 `python -B -E -m tools.mortal_check` 可离线复现并检查逐帧决策来源，详见[本地模型安装](../README.md#mortal-本地)。未安装第三方模型时仍可运行常规验证。
+
+## v0.9.1 识别专项
+
+[专项测试](../src/tests/test_reach_vision.py) 使用下列已检查的输入，独立于原来的 17 项主回放。运行 `src/verify.py` 会一并验证。
+
+- [上家横置八万](details/riichi-8m.png) 在 720 至 1920 像素的 14 种宽度下，核对立直位置、来源座位和来牌。原尺寸另检查吃、碰和跳过。截图不提供起手历史。
+- [上家暗杠一索](details/ankan-1s.png) 依次遮住两端的绿色牌背，确认不会把两张可见牌直接当成暗杠。
+- [绿色指针遮挡五筒](details/pointer-5p.png) 同一张红五万来牌亮暗两帧并排。只有计分盘和未遮挡笔画匹配时，才复用上一帧的五筒笔画。
+- [倒置三万](details/inverted-3m.png) 对家第二排的三万被上家吃走。独立复核黑色数字，避免误读成五万后丢失鸣牌来源。覆盖 11 个显示宽度。
+- [立直后 21400 点](details/score-21400.png) 数字 4 的边缘侵入数字 1 的识别格。检查去掉边缘孤立笔画后的分数，同时验证被遮挡的数字仍然待核。

@@ -19,6 +19,7 @@ def _load(name):
 class LocalBot:
     label = "Mortal 本地"
     compare = True
+    local = True
 
     def __init__(self):
         if not supported():

@@ -42,6 +42,7 @@ class Move:
     indices: tuple[int, ...]
     tile: str = ""
     follow: str = ""
+    strategy: str = ""
 
     @property
     def used(self):
@@ -97,6 +98,7 @@ class Step:
     index: int | None = None
     confirm: bool = False
     selection_state: tuple = ()
+    retry: bool = False
 
     @property
     def point(self):
@@ -139,6 +141,8 @@ class Pending:
     step: Step
     started: float
     can_confirm: bool = False
+    timer: int | None = None
+    can_retry: bool = False
 
 
 def same_page(a, b):
@@ -224,17 +228,30 @@ class Planner:
         if step.confirm:
             if (
                 not self.pending
-                or not self.pending.can_confirm
+                or not (self.pending.can_retry if step.retry else self.pending.can_confirm)
                 or self.pending.step.move != step.move
             ):
                 raise ValueError("选牌已失效")
             # Preserve the first press deadline and permanently consume the token.
             self.pending.can_confirm = False
+            self.pending.can_retry = False
         else:
             self.pending = Pending(step, now, step.kind == "hand")
+            self.pending.can_retry = bool(
+                step.kind == "hand"
+                and step.move.action == "打"
+                and not step.move.before.actions
+                and not step.move.before.melds
+                and step.move.before.history
+                and step.move.before.history.ordered
+                and step.move.before.history.opening
+                and step.move.before.wall_gap == 1
+            )
         self.last_sent = self._event(step)
         self.last_discard = step.move if step.kind == "hand" else None
-        note = "已确认出牌，等待读回" if step.confirm else "已点" + step.label + "，等待牌面变化"
+        note = (
+            "已确认出牌，等待读回" if step.confirm else "已点" + step.label + "，等待牌面变化"
+        )
         self.cancel_offer(note)
 
     @staticmethod
@@ -290,6 +307,39 @@ class Planner:
                 p.can_confirm = False
             return None
         return replace(old, box=box, confirm=True)
+
+    def _retry_flat(self, result, b, lay, stamp, clear, timer):
+        """One additional press only if a live countdown advances on the same turn."""
+        p = self.pending
+        if not p or not p.can_retry or stamp - p.started < 1.0:
+            return None
+        step = p.step
+        if (
+            not clear
+            or b != step.move.before
+            or b.warnings
+            or b.actions
+            or b.riichi[0]
+            or not all(lay.enabled)
+            or lay.choices
+            or not result.reply.get("ok")
+            or result.reply.get("action") != "打"
+            or self._selection_state(result, lay) != step.selection_state
+            or result.reply.get("strategy", "") != step.move.strategy
+            or unpack(b.hand)[step.index] != step.move.tile
+            or abs(median(box[1] for box in lay.boxes) - step.box[1]) > 2
+            or any(abs(box[1] - step.box[1]) > 2 for box in lay.boxes)
+            or any(abs(a - c) > 2 for a, c in zip(step.box, hand_target(lay, step.index)))
+        ):
+            p.can_retry = False
+            return None
+        if timer is None:
+            return None
+        if p.timer is None:
+            p.timer = timer
+        if stamp - p.started < 2.3 or (p.timer ^ timer).bit_count() < 140:
+            return None
+        return replace(step, confirm=True, retry=True, label="补点舍牌")
 
     @staticmethod
     def _event(step):
@@ -352,7 +402,9 @@ class Planner:
         need(not lay.choices, "组合需要手选")
         r = advice(result, b)
         act, indices = r["action"], tuple(r["indices"])
-        move = Move(b, act, indices, r.get("tile", ""), r.get("followTile", ""))
+        move = Move(
+            b, act, indices, r.get("tile", ""), r.get("followTile", ""), r.get("strategy", "")
+        )
         if act == "打" and not b.actions:
             i = indices[0]
             # A newly armed assistant must not guess the context of a darkened
@@ -447,7 +499,9 @@ class Planner:
                 valid = [i for i, t in enumerate(hand) if t == m.follow and lay.enabled[i]]
                 need(valid, "鸣牌后目标不可打")
                 i = valid[-1]
-                return Step(Move(b, "打", (i,), m.follow), "hand", hand_target(lay, i), "舍牌", i)
+                return Step(
+                    Move(b, "打", (i,), m.follow), "hand", hand_target(lay, i), "舍牌", i
+                )
         else:
             raise Wait("等待牌面变化")
         self.pending = None
@@ -480,7 +534,7 @@ class Planner:
         self.page_candidate = SettlementStep(target), size, stamp
         return None
 
-    def observe(self, result: Analysis, size, stamp: float, *, pointer_clear=False):
+    def observe(self, result: Analysis, size, stamp: float, *, pointer_clear=False, timer=None):
         """Offer at most one step after two fresh, agreeing, distinct frames."""
         obs = result.observation
         if obs.settlement and not obs.modal and obs.board is None:
@@ -491,7 +545,16 @@ class Planner:
             if age < 0:
                 self.cancel_offer("等待新画面", invalidate_selection=True)
                 return None
-            if age > TRANSITION_LIMIT and self.pending.step.move.action not in ROUND_END:
+            # The amber overtime counter may appear only after three seconds.
+            # Keep a bounded confirmation token through two digit changes.
+            limit = (
+                7.0
+                if self.pending.can_retry
+                and self.pending.timer is not None
+                and timer is not None
+                else TRANSITION_LIMIT
+            )
+            if age > limit and self.pending.step.move.action not in ROUND_END:
                 self.interrupt("上一步未确认，复核当前牌桌")
         width, height = size
         try:
@@ -501,6 +564,8 @@ class Planner:
             if step is None and self.pending and self.pending.can_confirm and age >= SELECT_MIN:
                 self.cancel_offer("等待选牌动画")
                 return None
+            if step is None:
+                step = self._retry_flat(result, b, lay, stamp, pointer_clear, timer)
             if step is None:
                 step = self._next(result, b, lay, width, height)
                 need(
@@ -554,7 +619,8 @@ class Planner:
                 key == old_key
                 and CONFIRM_MIN <= stamp - old_stamp <= CONFIRM_MAX
                 and all(
-                    abs(a - b) <= max(3, round(height * 0.008)) for a, b in zip(point, step.point)
+                    abs(a - b) <= max(3, round(height * 0.008))
+                    for a, b in zip(point, step.point)
                 )
             ):
                 self.offered = step
@@ -571,7 +637,7 @@ class Planner:
         if candidate is not None and candidate.kind == "choice" and self.pending:
             for group in result.observation.layout.choices:
                 if group.boxes[0] == candidate.box:
-                    return replace(result, selection=group)
+                    return replace(result, selection=group, continuation=True)
         if candidate is not None and candidate.kind == "hand" and self.pending:
             b = result.observation.board
             if b and candidate.move.before == b:
@@ -580,12 +646,14 @@ class Planner:
                 }
                 return replace(
                     result,
+                    continuation=True,
                     reply={
                         "ok": True,
                         "action": "打",
                         "tile": candidate.move.tile,
                         "indices": [candidate.index],
                         "reason": "按上一步建议舍牌",
+                        "strategy": self.pending.step.move.strategy,
                         **bonus,
                     },
                 )

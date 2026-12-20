@@ -13,6 +13,8 @@ def _groups(board, seat):
 
 
 def _concealed(board, seat, group):
+    if seat:
+        return (seat, group) in board.opponent_ankan
     return bool(
         seat == 0
         and len(unpack(group)) == 4
@@ -123,8 +125,9 @@ def _identity(b):
 
 def _opening(b, separated):
     if (
-        b.remaining not in (69, 70)
-        or any(b.rivers)
+        b.remaining is None
+        or not 66 <= b.remaining <= 70
+        or b.rivers[0]
         or any(b.calls)
         or b.melds
         or any(b.riichi)
@@ -135,6 +138,22 @@ def _opening(b, separated):
     ):
         return None
     hand = unpack(b.hand)
+    if any(b.rivers):
+        # Before our first discard the original thirteen are still visible.
+        # Require an uninterrupted prefix from East, no skipped seats or calls.
+        # Other players' cut directions stay unknown, even when on their first turn.
+        dealer = (-WINDS.index(b.seat)) % 4
+        counts = [len(unpack(row)) for row in b.rivers]
+        order = _turns(counts, dealer)
+        if not order or len(order) > 3 or 0 in order or b.wall_gap not in (0, 1):
+            return None
+        if b.size == 13:
+            return Opening(b.hand, b.points, b.riichi_sticks)
+        if b.size == 14 and separated and b.wall_gap == 1 and order[-1] == 3:
+            return Opening("".join(hand[:-1]), b.points, b.riichi_sticks)
+        return None
+    if b.remaining not in (69, 70):
+        return None
     if b.size == 13 and (b.seat != "E" or b.remaining == 70):
         return Opening(b.hand, b.points, b.riichi_sticks)
     if b.size == 14 and b.seat == "E" and separated and b.remaining == 69:
@@ -156,6 +175,28 @@ def _mark_indicator(old, b, events):
     idx = kans[-1]
     kan = events[idx]
     if _concealed(b, kan.seat, kan.tiles):
+        return
+    # We observed the replacement draw with the old indicators, then the
+    # extra indicator and first discard together. An intervening animation
+    # may have hidden a river cell. Require the same wall and exposed sets.
+    tail = events[idx + 1 :]
+    if (
+        old.wall_gap == 1
+        and b.wall_gap == 0
+        and old.remaining == b.remaining
+        and old.call_groups == b.call_groups
+        and old.melds == b.melds
+        and tail
+        and tail[-1].kind == "discard"
+        and tail[-1].seat == kan.seat
+        and all(e.kind == "draw" and e.seat == kan.seat for e in tail[:-1])
+        and all(
+            unpack(b.rivers[s])
+            == unpack(old.rivers[s]) + ([tail[-1].tiles] if s == kan.seat else [])
+            for s in range(4)
+        )
+    ):
+        events[idx] = replace(kan, dora_after_draw=True)
         return
     if any(e.kind != "draw" for e in events[idx + 1 :]):
         return
@@ -324,12 +365,26 @@ class RoundMemory:
         self.pending_motion = None
         # Keep event indices for visible tiles. A discarded face may repeat,
         # and the riichi marker can arrive a frame after the discard itself.
+        # If the declaration tile was taken, the next discard is also laid
+        # sideways. The declaration itself remains on the *claimed* tile.
+        moved_reach = {
+            e.seat
+            for e, call in zip(events, events[1:])
+            if e.kind == "discard"
+            and e.riichi
+            and call.kind == "call"
+            and call.source == e.seat
+            and call.taken == e.tiles
+            and opening
+            and (b.points or (old and old.points))
+            and opening.points[e.seat] - (b.points or old.points)[e.seat] == 1000
+        }
         for i in range(4):
             self.live[i] = self.live[i][: starts[i]]
             index = b.riichi_at[i] if b.riichi_at else None
             if index is not None and index < len(self.live[i]):
                 at = self.live[i][index]
-                if not events[at].riichi:
+                if not events[at].riichi and i not in moved_reach:
                     events[at] = replace(events[at], riichi=True)
         step = events[-1].step if events else 0
         if calls:
@@ -369,7 +424,7 @@ class RoundMemory:
             pos = starts[seat]
             if not ambiguous:
                 step += 1
-            flag = bool(b.riichi_at and b.riichi_at[seat] == pos)
+            flag = bool(b.riichi_at and b.riichi_at[seat] == pos and seat not in moved_reach)
             self.live[seat].append(len(events))
             tile = rivers[seat][pos]
             cut = None
@@ -382,6 +437,8 @@ class RoundMemory:
                     and len(unpack(previous.tiles)) == 3
                 ):
                     cut = False
+                elif seat in moved_reach:
+                    cut = True
                 elif (
                     old.riichi[seat]
                     and not flag
@@ -449,8 +506,8 @@ class RoundMemory:
             )
             first = (
                 opening
-                and not events
-                and b.seat == "E"
+                and self.next_seat == 0
+                and all(e.kind == "discard" and e.seat for e in events)
                 and separated
                 and unpack(opening.hand) == cards[:-1]
             )

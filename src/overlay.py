@@ -112,6 +112,9 @@ def run():
         version=APP_NAME + " " + Path(__file__).with_name("VERSION").read_text("ascii").strip(),
     )
     args.add_argument("--minimized", action="store_true", help="最小化到任务栏")
+    args.add_argument(
+        "--debug", action="store_true", help="本次运行记录牌局、异常帧和自动操作到 local/debug"
+    )
     args.add_argument("--engine", help="临时选用 engines.json 中的一个引擎")
     args.add_argument(
         "--trace-actions",
@@ -128,10 +131,11 @@ def run():
     from decision.engine import load_config, menu_configs, saved_engine
     from desktop.autoplay import Autoplay
     from desktop.capture import foreground
+    from desktop.debug import Recorder
     from desktop.pointer import WindowsPointer
     from desktop.session import Session
     from presentation.panel import Panel
-    from PyQt5.QtCore import Qt
+    from PyQt5.QtCore import Qt, QTimer
     from PyQt5.QtWidgets import QApplication, QMessageBox
 
     QApplication.setAttribute(Qt.AA_DisableHighDpiScaling, True)
@@ -165,7 +169,18 @@ def run():
         player = Autoplay(pointer)
         if options.trace_actions:
             trace_actions(player)
-        session = Session(build_pipeline(config), panel, player=player)
+        debug = Recorder()
+        session = Session(build_pipeline(config), panel, player=player, debug=debug)
+        panel.debug.toggled.connect(debug.enable)
+        panel.debug.setChecked(options.debug)
+        player.clicked.connect(debug.clicked)
+        stats = QTimer(panel)
+        stats.timeout.connect(
+            lambda: panel.debug_note.setText(
+                debug.summary() if debug.enabled else "关闭时不写入调试样本"
+            )
+        )
+        stats.start(1000)
         bind_engines(panel, session, configs, desired.key)
         panel.clip.toggled.connect(session.set_recording)
         session.set_recording(panel.clip.isChecked())

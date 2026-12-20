@@ -30,6 +30,7 @@ class Session(QObject):
         view: Presenter,
         *,
         player: Controller | None = None,
+        debug=None,
         locate=foreground,
         grab=capture,
         clock=time.monotonic,
@@ -38,6 +39,7 @@ class Session(QObject):
         self.pipeline = pipeline
         self.view = view
         self.player = player
+        self.debug = debug
         if player is not None:
             player.changed.connect(self._mode)
         self.locate = locate
@@ -53,6 +55,8 @@ class Session(QObject):
         self.epoch = 0
         self.target = None
         self.last_window = None
+        self.fallback_at = None
+        self.deal_at = None
         self.shown_at = None
         self.guard = QTimer(self)
         self.guard.timeout.connect(self.review)
@@ -170,6 +174,8 @@ class Session(QObject):
                 self.player.stop(reason)
 
     def invalidate(self, *, new_window=False):
+        self.fallback_at = None
+        self.deal_at = None
         self.retry.stop()
         self.epoch += 1
         self.clip.clear()
@@ -208,7 +214,9 @@ class Session(QObject):
             self.player.review(rect)
         if rect != self.target:
             self.target = rect
-            changed = bool(rect and self.last_window is not None and rect[0] != self.last_window)
+            changed = bool(
+                rect and self.last_window is not None and rect[0] != self.last_window
+            )
             if rect:
                 self.last_window = rect[0]
             self.invalidate(new_window=changed)
@@ -232,6 +240,8 @@ class Session(QObject):
         except Exception:
             frame = None
         if frame is None or not np.any(frame[::45, ::45] > 55):
+            if self.debug is not None:
+                self.debug.fault("牌桌画面不可用")
             self.hold_input("等待牌桌可见")
             self.invalidate()
             self.view.status("未能读取可见牌桌", "请保持窗口可见，并完整放在一台显示器内。")
@@ -245,13 +255,59 @@ class Session(QObject):
             task = self.executor.submit(analyze_clip, frame, stamp, history)
         else:
             task = self.executor.submit(self.pipeline.process, frame, stamp)
-        source = frame if self.player is not None and self.player.active else None
+        diagnose = self.debug is not None and self.debug.enabled
+        source = frame if diagnose or (self.player is not None and self.player.active) else None
+        before = history[min(2, len(history) - 1)] if diagnose and history else None
 
         def post(future):
             if not self.closing:
-                self.completed.emit((epoch, stamp, rect, future, source))
+                self.completed.emit((epoch, stamp, rect, future, source, before))
 
         task.add_done_callback(post)
+
+    def _dealing(self, result, stamp):
+        """The dealer's fourteenth tile becomes readable before input opens."""
+        b = result.observation.board if isinstance(result, Analysis) else None
+        if (
+            not b
+            or b.seat != "E"
+            or b.remaining != 69
+            or b.size != 14
+            or b.actions
+            or any(b.rivers)
+            or any(b.calls)
+            or b.melds
+            or not result.reply.get("ok")
+            or result.reply.get("action") != "打"
+        ):
+            if not b or b.remaining != 69 or any(b.rivers) or b.actions:
+                self.deal_at = None
+            return False
+        if self.deal_at is None:
+            self.deal_at = stamp
+        return stamp - self.deal_at < 0.60
+
+    def _recovering(self, engine, result, stamp):
+        """One bounded chance to recover a clear Mortal frame before a rule click."""
+        if engine != "mortal" or not isinstance(result, Analysis):
+            return False
+        b, r = result.observation.board, result.reply
+        if not b or not r.get("ok") or r.get("action") in {"等待", "自摸", "荣和"}:
+            return False
+        if r.get("strategy") != "日麻规则":
+            return False
+        if not b.history or b.history.opening:
+            # An in-progress menu already has a checked follow-up. Do not
+            # slow it down or lose the executor's selection evidence.
+            pending = getattr(getattr(self.player, "planner", None), "pending", None)
+            if pending:
+                return False
+            # Use a time bound independent of flickering tile codes and OCR.
+            # Do not restart this window on another bad frame or a different reason.
+            if self.fallback_at is None or stamp - self.fallback_at > 5:
+                self.fallback_at = stamp
+            return stamp - self.fallback_at < (0.45 if b.actions else 0.80)
+        return False
 
     def finish(self, payload):
         self.pending = False
@@ -259,23 +315,39 @@ class Session(QObject):
         if self.closing or not self.running or epoch != self.epoch:
             return
         if self.locate() != rect or self.clock() - stamp > FRESH_SECONDS:
+            if self.debug is not None and self.clock() - stamp > FRESH_SECONDS:
+                self.debug.fault("画面过期")
             self.hold_input("画面过期，等待重读")
             self.invalidate()
             return
         if future.exception():
+            if self.debug is not None:
+                self.debug.fault("分析异常 · " + type(future.exception()).__name__)
             self.hold_input("分析未完成，下一帧重试")
             self.invalidate()
             self.view.status("分析未完成", "下一帧将自动重试。")
             return
         self.shown_at = stamp
         result = future.result()
+        original = result
+        config = getattr(getattr(self.pipeline, "engine", None), "config", None)
+        engine = getattr(config, "key", "")
         if isinstance(result, Analysis) and result.observation.settlement:
             self.clip.clear()
         if isinstance(result, Analysis) and result.observation.modal:
             self.clip.clear()
             self.hold_input("等待弹窗关闭")
-        elif self.player is not None and self.player.active and source and source[0] is not None:
-            result = self.player.process(rect, result, stamp, source[0])
+        elif (
+            self.player is not None and self.player.active and source and source[0] is not None
+        ):
+            if self._dealing(result, stamp):
+                self.player.hold("等待庄家发牌动画结束")
+                self.retry.start(RECHECK_MS)
+            elif self._recovering(engine, result, stamp):
+                self.player.hold("复读牌面，等待 Mortal")
+                self.retry.start(RECHECK_MS)
+            else:
+                result = self.player.process(rect, result, stamp, source[0])
         elif isinstance(result, Analysis) and not result.reply.get("ok"):
             board = result.observation.board
             if board and (
@@ -285,6 +357,20 @@ class Session(QObject):
             ):
                 # Catch menus mid-animation and avoid sampling the same dim pulse.
                 self.retry.start(RECHECK_MS)
+        if (
+            self.debug is not None
+            and self.debug.enabled
+            and isinstance(result, Analysis)
+            and source
+        ):
+            self.debug.record(
+                engine,
+                original,
+                stamp,
+                *source,
+                continuation=result.continuation,
+                automatic=bool(self.player and self.player.active),
+            )
         self.view.present(rect, result)
 
     def close(self):
@@ -299,3 +385,5 @@ class Session(QObject):
         self.invalidate()
         self.executor.shutdown(wait=True, cancel_futures=True)
         self.pipeline.close()
+        if self.debug is not None:
+            self.debug.close()

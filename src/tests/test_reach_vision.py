@@ -1,0 +1,410 @@
+"""Reproducible regressions from the masked gameplay cases."""
+
+from dataclasses import replace
+import unittest
+import json
+
+import cv2
+import numpy as np
+
+from core.mjai import replay, Incomplete
+from core.contracts import unpack, Issue
+from core.wire import board_from_state
+from decision.mortal.policy import propose, _robust_discard, Unavailable, paired_cuts
+from decision.mortal import installed
+from decision.engine import ROOT, JsonEngine, load_config
+from recognition.history import RoundMemory
+from recognition.reader import TableReader
+from recognition.scoreboard import masks, number, score_cells
+from recognition.table import recognize_frame
+from recognition.tracking import glow_evidence
+from recognition.clip import clear_river_marks
+from test_mortal import incoming, draw, Fake, CHI, discard
+from test_history import frame, groups
+
+
+def fixture(name):
+    return cv2.imdecode(
+        np.frombuffer(
+            (ROOT.parent / "validation/details" / (name + ".png")).read_bytes(), np.uint8
+        ),
+        cv2.IMREAD_COLOR,
+    )
+
+
+def declaration():
+    b = incoming()
+    return replace(
+        b,
+        riichi=(False, False, False, True),
+        riichi_at=(None, None, None, 0),
+        history=replace(b.history, events=(replace(b.history.events[0], riichi=True),)),
+    )
+
+
+class TestDeclaration(unittest.TestCase):
+    def test_lime_pointer_needs_a_verified_old_face_and_the_same_offer(self):
+        from core.contracts import RoundEvent
+
+        reader = TableReader()
+        self.addCleanup(reader.close)
+        b = incoming()
+        old = replace(b, history=None, rivers=("", "", "", "8p4m"))
+        reader.memory.previous = old
+        reader.memory.live[3] = [0, 1]
+        reader.memory.log = replace(
+            b.history,
+            events=(RoundEvent(1, "discard", 3, "8p"), replace(b.history.events[0], step=2)),
+        )
+        reader._confirm_river(old, 1)
+        weak = replace(old, rivers=("", "", "", "2p4m"), warnings=(Issue("river", 3, (0,)),))
+        frame = np.zeros((90, 71, 3), np.uint8)
+        frame[7:20, 12:33] = (100, 236, 190)
+        data = dict(river_boxes=[[], [], [], [(0, 0, 70, 36), (0, 36, 70, 36)]])
+        self.assertEqual(reader._confirm_river(weak, 1.4, frame, data), old)
+        confident = replace(weak, warnings=())
+        self.assertEqual(reader._confirm_river(confident, 1.45, frame, data), old)
+        self.assertEqual(reader.confirmed, (1, old))
+        self.assertEqual(reader._confirm_river(weak, 1.5, frame * 0, data), weak)
+        for changed in (
+            replace(weak, rivers=("", "", "", "2p3m")),
+            replace(weak, remaining=63),
+        ):
+            self.assertEqual(reader._confirm_river(changed, 1.6, frame, data), changed)
+        reader.interrupt()
+        self.assertEqual(reader._confirm_river(weak, 1.6, frame, data), weak)
+
+    def test_local_binary_pon_pass_requires_exact_mask_and_unique_follow_up(self):
+        class Local(Fake):
+            local = True
+
+        b = incoming("235567m444p2347s", "5m", ("碰", "过"), cut=None)
+
+        def scores(a, b):
+            return dict(is_greedy=True, mask_bits=(1 << 41) | (1 << 45), q_values=[a, b])
+
+        pon = dict(
+            type="pon",
+            actor=1,
+            target=0,
+            pai="5m",
+            consumed=["5m", "5m"],
+            meta=scores(0.52, 0.49),
+        )
+        skip = dict(type="none", meta=scores(0.30, 0.42))
+        follow = discard("7s", actor=1)
+        p = propose(Local(pon, follow, skip), b)
+        self.assertEqual(p["choice"]["action"], "过")
+        self.assertIn("碰过", p["strategyNote"])
+        p = propose(Local(dict(pon, meta=scores(0.8, 0.4)), follow, skip), b)
+        self.assertEqual(p["choice"]["followTile"], "7s")
+        for invalid in (
+            dict(pon, meta=scores(0.4, 0.8)),
+            dict(pon, meta=dict(scores(0.8, 0.4), mask_bits=(1 << 40) | (1 << 45))),
+            dict(pon, meta=scores(0.42, 0.30)),
+        ):
+            self.assertIn("delegate", propose(Local(invalid, follow, skip), b))
+        self.assertIn("delegate", propose(Local(pon, follow, pon, discard("2m", actor=1)), b))
+        self.assertIn(
+            "delegate",
+            propose(Local(pon, follow, skip), replace(b, actions=("碰", "吃", "过"))),
+        )
+        self.assertIn("delegate", propose(Fake(pon, follow, skip), b))
+
+    def test_taken_declaration_next_sideways_tile_is_not_a_second_reach(self):
+        mem = RoundMemory()
+        mem.observe(frame(seat="N", remaining=69), 0)
+        mem.observe(
+            frame(
+                ("", "6m", "", ""),
+                seat="N",
+                remaining=69,
+                riichi=(False, True, False, False),
+                riichi_at=(None, 0, None, None),
+            ),
+            1,
+        )
+        taken = frame(
+            seat="N",
+            remaining=69,
+            points=(25000, 24000, 25000, 25000),
+            riichi_sticks=1,
+            **groups(2, "567m")
+        )
+        mem.observe(taken, 2)
+        mem.observe(replace(taken, rivers=("", "", "4z", "1s"), remaining=68), 3)
+        mem.observe(
+            replace(taken, rivers=("", "", "4z", "1s"), hand=taken.hand + "9p", remaining=67), 4
+        )
+        after = replace(
+            taken,
+            rivers=("9p", "7m", "4z", "1s"),
+            remaining=66,
+            riichi=(False, True, False, False),
+            riichi_at=(None, 0, None, None),
+        )
+        log = mem.observe(after, 5)
+        for item in (log, mem.observe(after, 6)):
+            self.assertEqual([e.tiles for e in item.events if e.riichi], ["6m"])
+            self.assertEqual(item.events[-1].tiles, "7m")
+            self.assertTrue(item.events[-1].tsumogiri)
+
+    def test_score_21400_after_reach_and_occluded_digit(self):
+        aligned = np.zeros((232, 360, 3), np.uint8)
+        aligned[151:180, 121:240] = fixture("score-21400")
+        cells = score_cells(masks(aligned)[0], 0)
+        self.assertEqual(number(cells, "score"), 21400)
+        cells[1][:, :-1] = 0
+        self.assertIsNone(number(cells, "score"))
+
+    def test_weak_older_cell_under_the_arrow_needs_identical_previous_menu(self):
+        reader = TableReader()
+        self.addCleanup(reader.close)
+        b = replace(incoming(), rivers=("", "", "", "1p4m"))
+        dim = replace(b, warnings=(Issue("river", 3, (0,)),))
+        self.assertEqual(reader._confirm_river(dim, 0), dim)
+        reader._confirm_river(b, 1)
+        self.assertEqual(reader._confirm_river(dim, 1.8), b)
+        for bad in (
+            replace(dim, warnings=(Issue("river", 3, (1,)),)),
+            replace(dim, rivers=("", "", "", "2p4m")),
+            replace(dim, remaining=68),
+            replace(dim, actions=("碰", "过")),
+        ):
+            self.assertEqual(reader._confirm_river(bad, 2), bad)
+        self.assertEqual(reader._confirm_river(dim, 2.4), dim)
+        reader.interrupt()
+        self.assertEqual(reader._confirm_river(dim, 2.1), dim)
+
+    def test_daiminkan_reveal_combined_with_discard_after_observed_draw(self):
+        mem = RoundMemory()
+        mem.observe(frame(("", "6s", "", ""), seat="N", remaining=69), 1)
+        kan = frame(seat="N", remaining=68, **groups(3, "6666s"))
+        after = replace(kan, rivers=("", "", "", "2p"), dora="4z5s")
+        self.assertEqual(kan.wall_gap, 1)
+        self.assertEqual(after.wall_gap, 0)
+        self.assertIsNone(mem.observe(kan, 2).events[-1].dora_after_draw)
+        log = mem.observe(after, 3)
+        self.assertTrue(log.events[-2].dora_after_draw)
+        self.assertEqual(log.events[-1].tiles, "2p")
+        mem.clear()
+        mem.observe(frame(("", "6s", "", ""), seat="N", remaining=69), 1)
+        self.assertIsNone(mem.observe(after, 3).events[-2].dora_after_draw)
+
+    def test_inverted_three_before_it_was_called(self):
+        raw = fixture("riichi-8m")
+        raw[152:303, 764:1156] = fixture("inverted-3m")
+        for w in (1920, 1664, 1600, 1440, 1366, 1280, 1080, 1024, 960, 854, 800):
+            result = recognize_frame(
+                cv2.resize(raw, (w, round(w * 1009 / 1920)), interpolation=cv2.INTER_AREA)
+            )
+            self.assertEqual(result["rivers"][2], "1z7s3p1m3p9s43m")
+
+    def test_local_pairwise_sample_does_not_claim_full_consensus(self):
+        for n in (7, 8, 9, 15, 16, 24, 33, 70, 90):
+            rows = paired_cuts(n)
+            self.assertEqual(len(set(rows)), len(rows))
+            self.assertLessEqual(len(rows), 24)
+            for i in range(n):
+                self.assertEqual(2 * sum(row[i] for row in rows), len(rows))
+                for j in range(i):
+                    self.assertEqual(len({(row[i], row[j]) for row in rows}), 4)
+        b = board_from_state(
+            json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8"))
+        )
+        ev = tuple(
+            replace(e, tsumogiri=None) if e.kind == "discard" and e.seat and e.step < 20 else e
+            for e in b.history.events
+        )
+        b = replace(b, history=replace(b.history, events=ev))
+        # Keep known forced cuts (post-call discards) outside the unknown set.
+        ev = list(b.history.events)
+        for i, e in enumerate(ev):
+            if e.kind == "discard" and i and ev[i - 1].kind == "call":
+                ev[i] = replace(e, tsumogiri=False)
+        b = replace(b, history=replace(b.history, events=tuple(ev)))
+        bot = Fake(*[discard("N")] * 24)
+        bot.local = True
+        self.assertIn("抽样", propose(bot, b)["strategyNote"])
+
+    def test_restart_only_before_our_first_discard(self):
+        b = frame(("", "9s", "3z", "9s"), seat="N", hand="778m3378p289s3562z", remaining=66)
+        log = RoundMemory().observe(b, 1, separated=True)
+        self.assertEqual(unpack(log.opening.hand), unpack("778m3378p289s356z"))
+        self.assertEqual([e.seat for e in log.events], [1, 2, 3, 0])
+        self.assertTrue(all(e.tsumogiri is None for e in log.events))
+        self.assertEqual(log.events[-1].kind, "draw")
+        for broken in (
+            replace(b, rivers=("3z", "9s", "3z", "9s")),
+            replace(b, rivers=("", "9s", "", "9s"), remaining=67),
+            replace(b, points=None),
+            replace(b, riichi=(False, True, False, False)),
+        ):
+            log = RoundMemory().observe(broken, 1, separated=True)
+            self.assertFalse(log and log.opening)
+        self.assertFalse(RoundMemory().observe(b, 1, separated=False).opening)
+
+    def test_robust_discard_checks_scores_and_legal_mask(self):
+        def score(a, b):
+            return dict(is_greedy=True, mask_bits=(1 << 13) | (1 << 25), q_values=[a, b])
+
+        five = dict(action="打", tile="5p", indices=[6])
+        eight = dict(action="打", tile="8s", indices=[13])
+        votes = [five, eight]
+        self.assertEqual(
+            _robust_discard(votes, [score(0.413, 0.224), score(0.270, 0.309)]), five
+        )
+        for bad in (
+            None,
+            score(0.45, 0.15),
+            score(0.224, 0.413),
+            score(0.2, float("nan")),
+            dict(score(0.2, 0.3), mask_bits=(1 << 27) | (1 << 25)),
+            dict(score(0.2, 0.3), is_greedy=False),
+        ):
+            with self.assertRaises(Unavailable):
+                _robust_discard(votes, [score(0.413, 0.224), bad])
+
+    def test_active_declaration_is_the_last_dahai_not_an_acceptance(self):
+        fresh = declaration()
+        paid = replace(fresh, points=(25000, 25000, 25000, 24000), riichi_sticks=1)
+        for b in (fresh, paid):
+            p = replay(b)
+            self.assertEqual([e["type"] for e in p.events[-2:]], ["reach", "dahai"])
+            bot = Fake(CHI, discard("7s", actor=1))
+            a = propose(bot, b)
+            self.assertEqual(a["choice"]["followTile"], "7s")
+            self.assertEqual(
+                [e["type"] for e in bot.requests[1][1][-3:]], ["dahai", "reach_accepted", "chi"]
+            )
+        with self.assertRaises(Incomplete):
+            replay(replace(fresh, last=None))
+        with self.assertRaises(Incomplete):
+            replay(replace(fresh, riichi_sticks=1))
+        self.assertEqual(replay(replace(paid, last=None)).events[-1]["type"], "reach_accepted")
+
+    def test_horizontal_eight_source_at_fourteen_widths(self):
+        raw = fixture("riichi-8m")
+        for width in (
+            1920,
+            1760,
+            1664,
+            1600,
+            1440,
+            1366,
+            1280,
+            1080,
+            1024,
+            960,
+            854,
+            800,
+            768,
+            720,
+        ):
+            with self.subTest(width=width):
+                pic = cv2.resize(
+                    raw,
+                    (width, round(width * raw.shape[0] / raw.shape[1])),
+                    interpolation=cv2.INTER_AREA,
+                )
+                d = recognize_frame(pic)
+                self.assertEqual(d["riichiAt"], [None, None, None, 5])
+                self.assertEqual(d["rivers"][3], "5z972s1z8m")
+                self.assertEqual(glow_evidence(pic, d), ({"seat": 3, "tile": "8m"}, False))
+        reader = TableReader()
+        self.addCleanup(reader.close)
+        obs = reader.read(raw, 1)
+        self.assertFalse(obs.status)
+        self.assertEqual(set(obs.board.actions), {"吃", "碰", "过"})
+        self.assertEqual(obs.layout.verified, {"吃", "碰", "过"})
+        self.assertEqual(obs.board.last.tile, "8m")
+        self.assertEqual(obs.board.wall_gap, 0)
+        self.assertFalse(obs.board.history.opening)
+
+    def test_pointer_can_only_restore_matching_paper(self):
+        now, clear = np.hsplit(fixture("pointer-5p"), 2)
+        cur, old = [np.zeros((1009, 1920, 3), np.uint8) for _ in range(2)]
+        cur[355:501, 595:740] = now
+        old[355:501, 595:740] = clear
+        box = (632, 388, 71, 38)
+        result = clear_river_marks(cur, (old,), [box], 1010, -1)
+        self.assertFalse(np.array_equal(result, cur))
+        self.assertTrue(np.array_equal(result[390:425, 633:701], old[390:425, 633:701]))
+        self.assertTrue(np.array_equal(result[426:], cur[426:]))
+        wrong = old.copy()
+        wrong[392:416, 646:659] = 255
+        self.assertIs(clear_river_marks(cur, (wrong,), [box], 1010, -1), cur)
+        wrong = old.copy()
+        wrong[355:388, 943:986] = 255
+        self.assertIs(clear_river_marks(cur, (wrong, old), [box], 1010, -1), cur)
+
+    def test_hidden_ends_must_both_be_present(self):
+        raw = fixture("riichi-8m")
+        raw[621:912, 80:268] = fixture("ankan-1s")
+        d = recognize_frame(raw)
+        self.assertEqual(d["opponentAnkan"], [(3, "1111s")])
+        for y in (676, 830):
+            patched = raw.copy()
+            patched[y : y + 52, 100:268] = 0
+            rejected = recognize_frame(patched)
+            self.assertFalse(rejected["opponentAnkan"])
+            self.assertTrue(any(w.kind == "meld" and w.seat == 3 for w in rejected["warnings"]))
+
+    def test_opponent_kan_requires_observed_caps_in_both_reader_and_replay(self):
+        mem = RoundMemory()
+        mem.observe(frame(seat="S", remaining=69), 1)
+        b = frame(
+            seat="S",
+            remaining=68,
+            dora="4z3m",
+            opponent_ankan=((3, "1111s"),),
+            **groups(3, "1111s")
+        )
+        b = replace(b, history=mem.observe(b, 2))
+        self.assertEqual(board_from_state(b.to_wire()), b)
+        self.assertEqual(b.history.events[0].kind, "kan")
+        self.assertEqual(
+            [e["type"] for e in replay(b).events[-4:]], ["tsumo", "ankan", "dora", "tsumo"]
+        )
+        with self.assertRaises(Incomplete):
+            replay(replace(b, opponent_ankan=()))
+
+    def test_local_hora_must_match_the_observed_winner_and_target(self):
+        class Local(Fake):
+            local = True
+
+        b = incoming("123m456p789s45m33p", "6m", ("荣和", "过"))
+        valid = dict(type="hora", actor=1, target=0)
+        self.assertEqual(propose(Local(valid), b)["choice"]["action"], "荣和")
+        for bad in (dict(actor=0), dict(target=2), dict(target=False), dict(pai="1m")):
+            self.assertIn("delegate", propose(Local({**valid, **bad}), b))
+
+    def test_local_six_unknowns_must_all_agree(self):
+        class Local(Fake):
+            local = True
+
+        b = board_from_state(
+            json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8"))
+        )
+        events = list(b.history.events)
+        for i in [i for i, e in enumerate(events) if e.seat and e.kind == "discard"][:6]:
+            events[i] = replace(events[i], tsumogiri=None)
+        b = replace(b, history=replace(b.history, events=tuple(events)))
+        bot = Local(*([discard("N")] * 64))
+        self.assertIn("64种", propose(bot, b)["strategyNote"])
+        self.assertEqual(len(bot.requests), 64)
+        bot = Local(*([discard("N")] * 63 + [discard("7m", True)]))
+        self.assertIn("不同", propose(bot, b)["delegate"])
+
+    @unittest.skipUnless(installed(), "Optional local Mortal")
+    def test_live_model_on_a_declaration_tsumo_and_ron(self):
+        engine = JsonEngine(load_config("mortal"))
+        self.addCleanup(engine.close)
+        for b, expected in (
+            (declaration(), {"过", "吃"}),
+            (draw(tile="6m", actions=("自摸",)), {"自摸"}),
+            (incoming("123m456p789s45m33p", "6m", ("荣和", "过")), {"荣和"}),
+        ):
+            r = engine.decide(b)
+            self.assertEqual(r["strategy"], "Mortal 本地", r)
+            self.assertIn(r["action"], expected)

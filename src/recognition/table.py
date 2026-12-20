@@ -6,9 +6,9 @@ import numpy as np
 from core.contracts import Issue, bonus_faces
 
 from .choices import bright_face, read_choices
-from .clip import clear_glints
+from .clip import clear_glints, clear_river_marks
 from .grid import fit_hand_cells, hand_grid, red_glint, reflected_face, river_grid, river_tints
-from .melds import _melds
+from .melds import _melds, _far_numeral as _check_inverted_man
 from .tiles import (
     _boxes,
     _check_bamboo,
@@ -197,11 +197,12 @@ def _far_numeral(im, box, shear, bonus):
     return (code, min(hits)) if len(hits) >= 2 else None
 
 
-def _rivers(im, boxes, scale, top, warnings, bonus=()):
+def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
     # The four rows follow a slight perspective. Project side columns back
     # onto a straight line before sorting each player's discards.
     im, boxes = river_tints(im, boxes, scale, top)
     boxes = river_grid(im, boxes, scale, top)
+    im = clear_river_marks(im, history, boxes, scale, top)
     buckets = [[], [], [], []]
     center = im.shape[1] / 2
     for box in boxes:
@@ -221,7 +222,12 @@ def _rivers(im, boxes, scale, top, warnings, bonus=()):
             shear = 0.4 * u
             rank = (n, -u)
             expected = (0.039 - 0.0015 * n) * (0.77 if sideways else 1)
-        elif 0.17 < abs(u) < 0.45 and 0.248 < v < 0.51 and 0.039 < a < 0.088 and 0.019 < b < 0.076:
+        elif (
+            0.17 < abs(u) < 0.45
+            and 0.248 < v < 0.51
+            and 0.039 < a < 0.088
+            and 0.019 < b < 0.076
+        ):
             seat = 3 if u < 0 else 1
             n = round((abs(u) / (1 + 0.48 * (v - 0.28)) - 0.198) / 0.07)
             sideways = a < 0.061 and b / a > 0.74
@@ -239,7 +245,9 @@ def _rivers(im, boxes, scale, top, warnings, bonus=()):
         name, score = _match(face, (1, 3) if sideways else (0,))
         if score < 0.76:
             choices = [(name, score)] + [
-                _match(_orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,))
+                _match(
+                    _orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,)
+                )
                 for p in (0.026, 0.075)
             ]
             name, score = max(choices, key=lambda t: t[1])
@@ -249,6 +257,12 @@ def _rivers(im, boxes, scale, top, warnings, bonus=()):
         if not sideways:
             name, score = _check_man(face, name, score)
             name, score = _check_bamboo(face, name, score)
+            if seat == 2 and name == "5m" and score < 0.80:
+                # The inverted 萬 can dominate matching on the second row.
+                # Confirm the black numeral on multiple independent crops.
+                digit, quality = _check_inverted_man(im, (x, y, w, h), shear, name, score)
+                if digit == "3m" and quality >= 0.86:
+                    name, score = digit, quality
             if seat == 2 and y > 0 and name in ("1m", "2m", "3m") and score < 0.72:
                 # The top strokes of 二 and 三 can blend at the far edge.
                 # Require the same isolated digit across three crop placements.
@@ -312,7 +326,12 @@ def recognize_frame(im, *, history=()):
     All positions are in pixels of the input frame. Scores are image-match
     measurements, not calibrated probabilities.
     """
-    if not isinstance(im, np.ndarray) or im.dtype != np.uint8 or im.ndim != 3 or im.shape[2] != 3:
+    if (
+        not isinstance(im, np.ndarray)
+        or im.dtype != np.uint8
+        or im.ndim != 3
+        or im.shape[2] != 3
+    ):
         raise ValueError("请提供三通道的 BGR 图像。")
     height, width = im.shape[:2]
     if (
@@ -353,15 +372,26 @@ def recognize_frame(im, *, history=()):
         warnings.append(Issue("hand", 0, low))
     hand = [r[0] for r in raw_hand]
     concealed = []
+    hidden = []
     meld_boxes = [[], [], [], []]
     groups = _melds(
-        tiles, boxes, scale, top, hand_boxes, warnings, concealed, face_boxes=meld_boxes
+        tiles,
+        boxes,
+        scale,
+        top,
+        hand_boxes,
+        warnings,
+        concealed,
+        face_boxes=meld_boxes,
+        opponent_ankan=hidden,
     )
     calls = [sum(g, []) for g in groups]
     size = len(hand) + 3 * len(groups[0])
     if size not in (13, 14):
         warnings.append(Issue("hand", 0))
-    rivers, riichi, riichi_at, river_boxes = _rivers(tiles, boxes, scale, top, warnings, bonuses)
+    rivers, riichi, riichi_at, river_boxes = _rivers(
+        tiles, boxes, scale, top, warnings, bonuses, history
+    )
     visible = Counter(_normal(t) for t in hand + sum(calls, []) + sum(rivers, []) + dora)
     excess = [name for name, total in visible.items() if total > 4]
     if excess:
@@ -376,6 +406,7 @@ def recognize_frame(im, *, history=()):
         rivers=[_compact(r) for r in rivers],
         calls=[_compact(c) for c in calls],
         callGroups=[[_compact(g) for g in row] for row in groups],
+        opponentAnkan=[(who, _compact(g)) for who, g in hidden],
         riichi=riichi,
         riichiAt=riichi_at,
         dora=_compact(dora),

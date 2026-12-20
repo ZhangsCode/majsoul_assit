@@ -158,6 +158,7 @@ def replay(board: Board) -> Replay:
     rivers = [[] for _ in range(4)]
     melds = [[] for _ in range(4)]
     reached = set()
+    pending_reach = None
     turn = (-player + oya) % 4
     phase = "draw"
     drawn = last = None
@@ -258,15 +259,44 @@ def replay(board: Board) -> Replay:
                     _need(
                         s not in reached
                         and start.points[s] >= 1000
-                        and (not melds[s] or (s == 0 and all(board.concealed_kan))),
+                        and (
+                            not melds[s]
+                            or (s == 0 and all(board.concealed_kan))
+                            or (
+                                s != 0
+                                and all(
+                                    any(
+                                        who == s and _meld(unpack(g)) == m
+                                        for who, g in board.opponent_ankan
+                                    )
+                                    for m in melds[s]
+                                )
+                            )
+                        ),
                         "立直宣言不符",
                     )
                     result.append(dict(type="reach", actor=who))
                 result.append(dict(type="dahai", actor=who, pai=tile(t), tsumogiri=e.tsumogiri))
                 if e.riichi:
-                    _need(start.points[s] - board.points[s] == 1000, "等待立直扣点确认")
-                    result.append(dict(type="reach_accepted", actor=who))
-                    reached.add(s)
+                    # The response to a declaration is on dahai, *before*
+                    # reach_accepted. The client may already show payment.
+                    paid = start.points[s] - board.points[s] == 1000
+                    offered = (
+                        s != 0
+                        and board.last is not None
+                        and step == len(log.events)
+                        and board.last.seat == s
+                        and board.last.tile == t
+                        and board.riichi[s]
+                        and bool(board.actions)
+                    )
+                    if offered:
+                        pending_reach = s
+                    else:
+                        _need(paid, "等待立直扣点确认")
+                        result.append(dict(type="reach_accepted", actor=who))
+                    if paid:
+                        reached.add(s)
                 rivers[s].append(t)
                 turn, phase, drawn, last = (s + 1) % 4, "draw", None, (s, t)
                 continue
@@ -295,14 +325,18 @@ def replay(board: Board) -> Replay:
                 )
             else:
                 _need(
-                    not s
-                    and any(
-                        closed and _meld(unpack(g)) == _meld(group)
-                        for g, closed in zip(board.melds, board.concealed_kan)
+                    (
+                        (s, e.tiles) in board.opponent_ankan
+                        if s
+                        else any(
+                            closed and _meld(unpack(g)) == _meld(group)
+                            for g, closed in zip(board.melds, board.concealed_kan)
+                        )
                     ),
                     "暗杠来源待核",
                 )
-                spend(group)
+                if not s:
+                    spend(group)
                 result.append(dict(type="ankan", actor=who, consumed=list(map(tile, group))))
             melds[s].append(_meld(group))
             phase, drawn = "draw", None
@@ -332,7 +366,10 @@ def replay(board: Board) -> Replay:
         "当前副露与逐巡记录不符",
     )
     _need(
-        all(not flag or i in reached for i, flag in enumerate(board.riichi))
+        all(
+            not flag or i in reached or i == pending_reach
+            for i, flag in enumerate(board.riichi)
+        )
         and tuple(p - 1000 * (i in reached) for i, p in enumerate(start.points)) == board.points
         and start.sticks + len(reached) == board.riichi_sticks,
         "立直、扣点与供托不符",

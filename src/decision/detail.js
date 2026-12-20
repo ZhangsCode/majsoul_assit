@@ -40,6 +40,12 @@ function advise(s, proposal) {
     : {strategy:'JianYangAI', predictions:proposal.predictions||{}};
   if (proposal.waiting) return {...rules.advise(s),...origin};
   const reply = {...proposal.choice,...origin};
+  if (reply.action==='自摸' || reply.action==='荣和') {
+    const check = rules.advise(s);
+    if (!check.ok || check.action!==reply.action || check.tile!==reply.tile)
+      return fallback('和牌复核');
+    return {...check,...origin,reason:reply.reason};
+  }
   if (reply.action==='流局') return reply;
   const stats = analyze(s), hand = parse(s.hand);
   if (stats.shanten<0) return fallback('和牌复核');

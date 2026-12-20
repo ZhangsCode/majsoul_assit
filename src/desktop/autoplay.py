@@ -4,7 +4,7 @@ import time
 
 from core.contracts import Pointer
 from execution.planner import Planner
-from execution.visual import matches
+from execution.visual import matches, turn_timer
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
 from .capture import capture, foreground
@@ -23,7 +23,9 @@ class Autoplay(QObject):
     changed = pyqtSignal(bool, str)
     clicked = pyqtSignal(str, object)
 
-    def __init__(self, pointer: Pointer, *, locate=foreground, grab=capture, clock=time.monotonic):
+    def __init__(
+        self, pointer: Pointer, *, locate=foreground, grab=capture, clock=time.monotonic
+    ):
         super().__init__()
         self.pointer = pointer
         self.locate = locate
@@ -145,8 +147,13 @@ class Autoplay(QObject):
                 return result
             pending = self.planner.pending
             clear = getattr(self.pointer, "clear_of_hand", None)
-            can_check = bool(pending and pending.can_confirm and clear and clear(rect))
-            step = self.planner.observe(result, rect[-2:], stamp, pointer_clear=can_check)
+            can_check = bool(
+                pending and (pending.can_confirm or pending.can_retry) and clear and clear(rect)
+            )
+            timer = turn_timer(frame) if can_check and pending.can_retry else None
+            step = self.planner.observe(
+                result, rect[-2:], stamp, pointer_clear=can_check, timer=timer
+            )
             self.changed.emit(True, self.planner.note)
             if step is None:
                 return self.planner.preview(result)
@@ -159,7 +166,9 @@ class Autoplay(QObject):
                     self.changed.emit(True, self.planner.note)
                     return result
             layout = result.observation.layout
-            if not matches(frame, self.grab(rect), layout, step) or not self._check(rect, stamp):
+            if not matches(frame, self.grab(rect), layout, step) or not self._check(
+                rect, stamp
+            ):
                 self.hold("牌面有变化，重新核对")
                 return result
             if step.confirm and not clear(rect):
@@ -197,8 +206,10 @@ class Autoplay(QObject):
                 self._miss(step, "鼠标未到达目标，重新定位")
                 return
             self.request = None
+            fresh = self.grab(rect)
             if not (
-                matches(frame, self.grab(rect), layout, step, hover=not step.confirm)
+                matches(frame, fresh, layout, step, hover=not step.confirm or step.retry)
+                and (not step.confirm or not step.retry or turn_timer(fresh) is not None)
                 and self._check(rect, stamp)
             ):
                 self._miss(step, "落点有变化，重新核对")
@@ -209,7 +220,7 @@ class Autoplay(QObject):
                 return
             self.blocked = None
             self.planner.sent(step, self.clock())
-            if not step.confirm:
+            if not step.confirm or step.retry:
                 self.clicked.emit(step.label, display)
             self.changed.emit(True, self.planner.note)
             self.return_timer.start(RESTORE_MS)

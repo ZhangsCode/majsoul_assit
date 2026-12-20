@@ -11,6 +11,28 @@ from recognition.settlement import read_settlement
 from .guards import tenpai
 
 
+def turn_timer(frame):
+    """Binary shape of the large amber overtime digits, not the white +time display."""
+    h, w = frame.shape[:2]
+    s = min(h, w * 9 / 16)
+    cx, cy = round(w / 2 + 0.495 * s), round(h / 2 + 0.257 * s)
+    dx, dy = round(0.073 * s), round(0.049 * s)
+    patch = frame[cy - dy : cy + dy, cx - dx : cx + dx]
+    if patch.size == 0:
+        return None
+    blue, green, red = cv2.split(
+        cv2.resize(patch, (64, 40), interpolation=cv2.INTER_AREA).astype(np.int16)
+    )
+    ink = (red > 214) & (green > 124) & (red - green > 12) & (green - blue > 50)
+    if not (0.08 < ink.mean() < 0.52 and ink[4:11].mean() > 0.07 and ink[27:34].mean() > 0.07):
+        return None
+    if ink[0:1].mean() > 0.08 or ink[-1:].mean() > 0.08:
+        return None
+    if np.mean(green[4:11][ink[4:11]]) - np.mean(green[27:34][ink[27:34]]) < 18:
+        return None
+    return int.from_bytes(np.packbits(ink).tobytes(), "big")
+
+
 def _red_ink(tile):
     # Subtract the paper tint. A hovered normal five may turn pink but
     # must retain its dark strokes, unlike a red five with the same shape.
@@ -103,7 +125,9 @@ def _piece(before, current, box, slide=0, bright=False, limit=0.84, colors=None)
                 search = current[y0 : y + h + slide, x : x + w]
                 offset = (
                     y0
-                    + cv2.minMaxLoc(cv2.matchTemplate(search, patch, cv2.TM_CCOEFF_NORMED))[3][1]
+                    + cv2.minMaxLoc(cv2.matchTemplate(search, patch, cv2.TM_CCOEFF_NORMED))[3][
+                        1
+                    ]
                     - y
                 )
             a = _red_ink(prior[y : y + h, x : x + w])
@@ -241,7 +265,9 @@ def _wait_preview(old, new, step, low, scale):
     strip = new[start : y + 5 * h // 6, x + w // 7 : x + 6 * w // 7]
     if start < 0 or not face.size or np.std(face) < 8:
         return False
-    _, score, _, (_, offset) = cv2.minMaxLoc(cv2.matchTemplate(strip, face, cv2.TM_CCOEFF_NORMED))
+    _, score, _, (_, offset) = cv2.minMaxLoc(
+        cv2.matchTemplate(strip, face, cv2.TM_CCOEFF_NORMED)
+    )
     rise = y + h // 6 - start - offset
     if score < 0.90 or not 0.20 * h < rise < 0.43 * h:
         return False
@@ -384,7 +410,9 @@ def matches(reference, current, layout, step, *, hover=False):
                     return False
     elif step.kind == "choice":
         if not all(
-            _piece(old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current))
+            _piece(
+                old, new, b, round(0.016 * s) if hover else 0, True, colors=(reference, current)
+            )
             for group in layout.choices
             for b in group.boxes
         ):

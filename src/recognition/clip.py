@@ -26,7 +26,9 @@ def _still(current, prior, scale, top):
         (-0.69, 0.60, 0.866, 0.98, 0.048),  # hand
         (-0.44, 0.44, 0.10, 0.738, 0.013),  # rivers and turn marker
     ):
-        x = slice(max(0, round(width / 2 + left * scale)), round(width / 2 + right * scale), step)
+        x = slice(
+            max(0, round(width / 2 + left * scale)), round(width / 2 + right * scale), step
+        )
         y = slice(max(0, round(top + y0 * scale)), round(top + y1 * scale), step)
         a, b = current[y, x], prior[y, x]
         if not a.size:
@@ -75,6 +77,75 @@ def _same_face(now, clear):
     visible = now[changed] < 247
     spread = np.where(visible, delta, 0).max(1) - np.where(visible, delta, 255).min(1)
     return bool(np.mean(spread > 26) < 0.14)
+
+
+def _pointer(now, prior):
+    """The pulsing lime pointer can bleach the centre pip on the previous discard."""
+    h, w = now.shape[:2]
+    diff = cv2.subtract(now, prior).max(2)
+    changed = diff > 18
+    if (
+        not 0.025 < changed.mean() < 0.28
+        or np.mean(cv2.subtract(prior, now).max(2) > 12) > 0.002
+    ):
+        return False
+    x, y, a, b = cv2.boundingRect(changed.astype(np.uint8))
+    if not (0.18 * w < a < 0.68 * w and 0.14 * h < b < 0.72 * h and x > 0 and x + a < w):
+        return False
+    blue, green, red = now[changed].astype(np.int16).T
+    return (
+        np.mean((green > 235) & (red > 105)) > 0.69
+        and np.mean((green - blue > 24) & (green > 220)) > 0.21
+        and np.mean(diff[~changed] > 6) < 0.018
+        and np.mean(prior.min(2)[~changed] < 130) > 0.06
+    )
+
+
+def clear_river_marks(im, history, boxes, scale, top):
+    """Keep current geometry. Only restore an additive effect on the same printed face.
+
+    A flashing turn light on the scoreboard can block the full-table clip. For a
+    river cell, require a stable inner scoreboard and unchanged surrounding ink.
+    The original frame still provides the halo, motion and all click evidence.
+    """
+    if not history:
+        return im
+    lit = []
+    center = im.shape[1] / 2
+    for x, y, w, h in boxes:
+        u, v = abs(x + w / 2 - center) / scale, (y - top) / scale
+        if 0.17 < u < 0.45 and 0.248 < v < 0.49 and 0.061 < w / scale < 0.088:
+            # Sideways paper is wider than tall. Its bevel reverses the aspect
+            # test on the last tile, so crop at the projected ink height first.
+            height = min(h, round((0.032 + 0.034 * (v + 0.02 - 0.28)) * scale))
+            cell = (x, y, w, height)
+            if _bright(_region(im, cell)) > 0.012 * w * height:
+                lit.append(cell)
+    if not lit:
+        return im
+    anchor = (
+        slice(max(0, round(top + 0.344 * scale)), round(top + 0.424 * scale), 2),
+        slice(round(center - 0.048 * scale), round(center + 0.048 * scale), 2),
+    )
+    output = im
+    for prior in history:
+        if prior.shape != im.shape or prior.dtype != im.dtype:
+            break
+        if np.mean(cv2.absdiff(prior[anchor], im[anchor]).max(2) > 35) > 0.004:
+            break
+        for box in lit.copy():
+            now, clear = _region(im, box), _region(prior, box)
+            if _bright(clear) > 0.009 * box[2] * box[3]:
+                continue
+            if not (_pointer(now, clear) or _same_face(now, clear)):
+                continue
+            if output is im:
+                output = im.copy()
+            _region(output, box)[:] = clear
+            lit.remove(box)
+        if not lit:
+            break
+    return output
 
 
 def clear_glints(current, history, boxes, hand, scale, top):

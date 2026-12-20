@@ -54,4 +54,5 @@ def board_from_state(s):
         call_groups=tuple(tuple(g) for g in s.get("callGroups", ())),
         riichi_at=tuple(s.get("riichiAt", ())),
         history=log,
+        opponent_ankan=tuple((seat, group) for seat, group in s.get("opponentAnkan", ())),
     )

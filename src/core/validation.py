@@ -64,6 +64,10 @@ def validate_observation(obs: Observation, width: int, height: int) -> None:
         for i, groups in enumerate(board.call_groups):
             require(len(groups) <= 4 and all(len(unpack(g)) in (3, 4) for g in groups))
             require(unpack("".join(groups)) == unpack(board.calls[i]))
+    for who, group in board.opponent_ankan:
+        require(type(who) is int and 1 <= who <= 3 and bool(board.call_groups))
+        require(group in board.call_groups[who] and len(unpack(group)) == 4)
+        require(len({_base(t) for t in unpack(group)}) == 1)
     if board.riichi_at:
         require(len(board.riichi_at) == 4)
         for i, index in enumerate(board.riichi_at):
@@ -249,7 +253,8 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
     if action == "加杠":
         require(
             any(
-                [_base(t) for t in unpack(m)] == [_base(hand[indices[0]])] * 3 for m in board.melds
+                [_base(t) for t in unpack(m)] == [_base(hand[indices[0]])] * 3
+                for m in board.melds
             )
         )
     if action in CALLS:

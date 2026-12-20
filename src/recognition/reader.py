@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 import numpy as np
-from core.contracts import SEATS, Board, Discard, Layout, Observation, unpack
+from core.contracts import SEATS, Board, Discard, Issue, Layout, Observation, unpack
 
 from .actions import Buttons
 from .discards import DiscardMotion, separate_draw
@@ -40,6 +40,7 @@ class TableReader:
         self.buttons = Buttons()
         self.timeline = Timeline()
         self.memory = RoundMemory()
+        self.confirmed = None
 
     def reset(self):
         self.memory.clear()
@@ -47,6 +48,7 @@ class TableReader:
 
     def interrupt(self):
         self.timeline.clear()
+        self.confirmed = None
 
     def close(self):
         self.reset()
@@ -54,6 +56,84 @@ class TableReader:
 
     def read(self, frame: np.ndarray, stamp: float) -> Observation:
         return self.read_clip(frame, stamp, ())
+
+    def _confirm_river(self, board, stamp, frame=None, data=None):
+        """Corroborate a low-scoring old cell when responding to a fresh discard.
+
+        A pulsing pointer can wash out the previous cell while responding.
+        Do not replace the incoming tile. Repair a changed old reading only
+        for the lime pointer and an independently observed journal entry.
+        A confirmed low-contrast frame never extends the evidence lifetime.
+        """
+        if not board.warnings:
+            # The arrow can completely hide the red centre of 5p. A high
+            # scoring 4p would then rewrite a confirmed discard and create
+            # a false missed ron. Apply the same strict pointer check.
+            if (
+                self.confirmed
+                and board.last
+                and board.last.seat == 3
+                and board.actions
+                and board.rivers[3] != self.confirmed[1].rivers[3]
+            ):
+                i = len(unpack(board.rivers[3])) - 2
+                if i >= 0:
+                    weak = replace(board, warnings=(Issue("river", 3, (i,)),))
+                    checked = self._confirm_river(weak, stamp, frame, data)
+                    if not checked.warnings:
+                        return checked
+            self.confirmed = (stamp, board)
+            return board
+        previous = self.confirmed
+        if not previous or not 0 < stamp - previous[0] <= 1.25 or not board.last:
+            return board
+        if len(board.warnings) != 1 or not board.actions or board.remaining is None:
+            return board
+        w = board.warnings[0]
+        if w.kind != "river" or w.seat != board.last.seat or len(w.indices) != 1:
+            return board
+        if not 0 <= w.indices[0] < len(unpack(board.rivers[w.seat])) - 1:
+            return board
+        clear = replace(board, warnings=())
+        if clear == previous[1]:
+            return clear
+        old = previous[1]
+        if (
+            frame is None
+            or not data
+            or self.memory.previous != old
+            or not self.memory.log.ordered
+        ):
+            return board
+        seat, i = w.seat, w.indices[0]
+        now, prior = unpack(board.rivers[seat]), unpack(old.rivers[seat])
+        if len(now) != len(prior) or i != len(now) - 2 or now[i] == prior[i]:
+            return board
+        if not old.last or not self.memory.log.opening or i >= len(self.memory.live[seat]):
+            return board
+        event = self.memory.log.events[self.memory.live[seat][i]]
+        if event.kind != "discard" or event.seat != seat or event.tiles != prior[i]:
+            return board
+        now[i] = prior[i]
+        if now != prior or replace(clear, rivers=old.rivers) != old:
+            return board
+        if any(r != s for j, (r, s) in enumerate(zip(board.rivers, old.rivers)) if j != seat):
+            return board
+        boxes = data.get("river_boxes")
+        if not boxes or len(boxes[seat]) != len(now) or seat != 3:
+            return board
+        x, y, width, height = boxes[seat][i]
+        cell = frame[y : y + height, x : x + width].astype(np.int16)
+        blue, green, red = cell.transpose(2, 0, 1)
+        lime = (green > 187) & (green - blue > 30) & (green - red > 1)
+        yy, xx = np.where(lime)
+        if not 0.025 < lime.mean() < 0.18 or not (
+            0.24 * width < np.ptp(xx) < 0.61 * width
+            and 0.22 * height < np.ptp(yy) < 0.75 * height
+            and 0.18 * width < np.mean(xx) < 0.62 * width
+        ):
+            return board
+        return old
 
     def read_clip(self, frame: np.ndarray, stamp: float, history) -> Observation:
         if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] == 3:
@@ -145,10 +225,13 @@ class TableReader:
             east_only=data.get("eastOnly"),
             call_groups=tuple(tuple(row) for row in data.get("callGroups", ())),
             riichi_at=tuple(data.get("riichiAt", ())),
+            opponent_ankan=tuple(data.get("opponentAnkan", ())),
         )
         # A missed action highlight prevents a decision. It does not erase a
         # clear river observed just before another player claims its last tile.
         if trustworthy_tiles:
+            if not status:
+                board = self._confirm_river(board, stamp, frame, data)
             motion = DiscardMotion(frame, history, data) if history else None
             log = self.memory.observe(
                 board, stamp, separated=separate_draw(boxes), boxes=boxes, motion=motion

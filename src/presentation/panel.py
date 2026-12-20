@@ -202,12 +202,26 @@ class Panel(QWidget):
         self.idle = QCheckBox("等待摸牌时显示状态栏")
         self.clip = QCheckBox("短录像去反光")
         self.clip.setToolTip(
-            "用最近 1 秒画面复核反光、手切与摸切。仅存内存，切出或暂停时清空。"
+            "用最近 1 秒画面复核反光、手切与摸切。切出或暂停时清空缓存。Debug 可另存异常帧。"
         )
         for control in (self.info, self.safe, self.idle, self.clip):
             control.setChecked(True)
             options.addWidget(control)
         layout.addLayout(options)
+        diagnostics = QHBoxLayout()
+        self.debug = QCheckBox("Debug 本地记录")
+        self.debug.setToolTip(
+            "本次运行记录牌局、决策和异常前后画面，写入 local/debug，约 256 MB 循环覆盖。"
+            "仅遮挡常见昵称区域，画面仍可能包含个人信息。请勿直接分享。"
+        )
+        self.debug_note = label("关闭时不写入调试样本", "history")
+        self.debug_note.setToolTip(
+            "Mortal 本地提交数 / 选择本地 Mortal 时的自动决策提交数。待读按变化记录。"
+        )
+        diagnostics.addWidget(self.debug)
+        diagnostics.addStretch()
+        diagnostics.addWidget(self.debug_note)
+        layout.addLayout(diagnostics)
 
         recent = QFrame()
         recent.setObjectName("last")

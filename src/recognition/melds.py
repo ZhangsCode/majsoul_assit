@@ -81,7 +81,10 @@ def _paired_backs(im, first, second, scale):
             return False
         median = np.median(area.reshape(-1, 3), axis=0)
         above = im[round(y - 0.044 * scale) : round(y - 0.014 * scale), left:right]
-        if not above.size or np.linalg.norm(np.median(above.reshape(-1, 3), axis=0) - median) < 32:
+        if (
+            not above.size
+            or np.linalg.norm(np.median(above.reshape(-1, 3), axis=0) - median) < 32
+        ):
             return False
         color.append(median)
     return np.linalg.norm(color[0] - color[1]) < 38
@@ -115,7 +118,53 @@ def _restore_closed_kans(im, rows, scale, warnings):
     return expanded, flags
 
 
-def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_boxes=None):
+def _opponent_caps(im, seat, rows, scale):
+    """Two aligned identical faces bracketed by separate green backs and felt."""
+    if len(rows) != 2 or min(r[2] for r in rows) < 0.65:
+        return False
+    if rows[0][1] != rows[1][1] or rows[0][1] in {"5m", "5s", "5p"}:
+        return False  # hidden red five cannot be verified
+    _, _, _, (x, y, w, h) = rows[0]
+    _, _, _, (a, b, c, d) = rows[1]
+    dx, dy = a + (c - w) / 2 - x, b + (d - h) / 2 - y
+    if seat == 2:
+        if not (0.039 < dx / scale < 0.053 and abs(dy) < 0.009 * scale):
+            return False
+    elif not (0.021 < dy / scale < 0.059 and 0.14 < dx / dy * (1 if seat == 1 else -1) < 0.54):
+        return False
+    colors = []
+    for t in (-1, 2):
+        cx, cy = round(x + w / 2 + t * dx), round(y + 0.43 * h + t * dy)
+        rx, ry = round(w * 0.29), round(min(h, dy if seat != 2 else h) * 0.3)
+        if cx < rx or cy < ry or cy + ry >= im.shape[0] or cx + rx >= im.shape[1]:
+            return False
+        patch = im[cy - ry : cy + ry, cx - rx : cx + rx].astype(np.int16)
+        blue, green, red = cv2.split(patch)
+        back = (
+            (green > 82)
+            & (red > 65)
+            & (green - blue > 28)
+            & (green - red > 3)
+            & (green - red < 52)
+        )
+        if back.mean() < 0.78 or green.std() < 5:
+            return False
+        colors.append(np.median(patch.reshape(-1, 3), axis=0))
+    return np.linalg.norm(colors[0] - colors[1]) < 28
+
+
+def _melds(
+    im,
+    boxes,
+    scale,
+    top,
+    hand_boxes,
+    warnings,
+    concealed=None,
+    *,
+    face_boxes=None,
+    opponent_ankan=None
+):
     boxes = side_cells(im, boxes, scale, top)
     center = im.shape[1] / 2
     candidates = [[], [], [], []]
@@ -317,6 +366,29 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
     result = []
     for seat, rows in enumerate(candidates):
         rows.sort()
+        if seat in (1, 3) and len(rows) >= 5:
+            # An emote can generate two tiny weak detections even if there
+            # is already a genuine set. Keep a contiguous anchored group.
+            strip = rows if seat == 1 else rows[::-1]
+            for j in range(3, len(strip) - 1):
+                group, stray = strip[:j], strip[j:]
+                if (
+                    abs(group[-1][0] - stray[0][0]) > 0.16 * scale
+                    and max(r[2] for r in stray) < 0.40
+                    and min(r[2] for r in group) > 0.65
+                    and all(abs(p[0] - q[0]) < 0.10 * scale for p, q in zip(group, group[1:]))
+                    and _partition([r[1] for r in sorted(group)])
+                ):
+                    rows = sorted(group)
+                    break
+        # Animated emotes can cover the *middle* of a side lane. The first
+        # exposed set must touch its anchor at the far/near end. Two weak
+        # fragments nowhere near it cannot form even a concealed kan.
+        if rows and seat in (1, 3) and max(r[2] for r in rows) < 0.40:
+            if (seat == 3 and rows[-1][0] < top + 0.69 * scale) or (
+                seat == 1 and rows[0][0] > top + 0.17 * scale
+            ):
+                rows = []
         if not rows:
             result.append([])
             continue
@@ -325,6 +397,13 @@ def _melds(im, boxes, scale, top, hand_boxes, warnings, concealed=None, *, face_
             warnings.append(Issue("meld", seat))
             continue
         visible_boxes = [r[3] for r in rows]
+        if seat and opponent_ankan is not None and _opponent_caps(im, seat, rows, scale):
+            group = [rows[0][1]] * 4
+            opponent_ankan.append((seat, group))
+            if face_boxes is not None:
+                face_boxes[seat] = visible_boxes
+            result.append([group])
+            continue
         if seat == 0:
             rows, closed_faces = _restore_closed_kans(im, rows, scale, warnings)
         else:

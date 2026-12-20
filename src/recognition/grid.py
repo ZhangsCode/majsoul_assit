@@ -254,6 +254,12 @@ def river_tints(im, boxes, scale, top):
     return tinted, remaining + new
 
 
+def _side_reach(a, b):
+    # On either side the declaration tile stands upright in screen space.
+    # Its exposed bevel at the near end makes it taller than a normal cell.
+    return 0.044 < a < 0.061 and 0.034 < b < 0.068 and 0.74 < b / a < 1.29
+
+
 def _slot(box, center, scale, top):
     """Quantize the *face* in player order, before matching its printed value.
 
@@ -273,7 +279,12 @@ def _slot(box, center, scale, top):
         row = round((0.225 - v) / 0.0405)
         pitch = 0.05 - 0.00095 * row
         col = round(-u / pitch + 2.5)
-    elif 0.171 < abs(u) < 0.45 and 0.248 < v < 0.486 and 0.039 < a < 0.088 and 0.019 < b < 0.060:
+    elif (
+        0.171 < abs(u) < 0.45
+        and 0.248 < v < 0.486
+        and 0.039 < a < 0.088
+        and (0.019 < b < 0.060 or _side_reach(a, b))
+    ):
         seat = 3 if u < 0 else 1
         row = round((abs(u) / (1 + 0.48 * (v - 0.28)) - 0.198) / 0.070)
         j = (v - 0.269) / (0.033 + 0.014 * (v - 0.269))
@@ -313,7 +324,9 @@ def river_grid(im, boxes, scale, top):
         if key is None or key in primary:
             continue
         seat, row, col = key
-        if (seat in (1, 3) and h / scale > 0.053) or (seat == 2 and h / scale > 0.050):
+        if (seat in (1, 3) and h / scale > 0.053 and not _side_reach(w / scale, h / scale)) or (
+            seat == 2 and h / scale > 0.050
+        ):
             continue
         if key in extra or any(
             _nested(box, old) or _nested(old, box)
