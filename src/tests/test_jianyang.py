@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from core.contracts import Board, Discard, RoundEvent, RoundLog
+from core.contracts import Board, Discard, Opening, RoundEvent, RoundLog
 from core.validation import normalize_reply
 from decision.check import SAMPLES
 from decision.engine import JsonEngine, load_config
@@ -27,6 +27,44 @@ def sample(hand, buttons=(), incoming=None):
 
 
 class TestAdapter(unittest.TestCase):
+    def test_only_fully_known_draw_only_river_can_suppress_a_prediction(self):
+        from decision.jianyang.snapshot import classes
+        from presentation.text import cut_summary
+
+        class Upstream:
+            level_dict = {"": 1}
+            is_valid = property(lambda p: 0 in p.discard_types)
+
+        _, opponent = classes(SimpleNamespace(OppPlayer=Upstream, MLAI=object))
+        players = [opponent() for _ in range(4)]
+        table = SimpleNamespace(get_player=players.__getitem__)
+        p = players[1]
+        p.reach_status, p.meld136, p.prios_history = False, [], [1]
+        opening = Opening("123456789m1234p", (25000,) * 4, 0)
+        for first, ordered, expected in (
+            (True, True, False),
+            (False, True, True),
+            (None, True, True),
+            (True, False, True),
+        ):
+            events = (
+                RoundEvent(1, "discard", 1, "9p", tsumogiri=first),
+                RoundEvent(2, "discard", 1, "1p", tsumogiri=True),
+            )
+            b = Board(
+                opening.hand,
+                rivers=("", "91p", "", ""),
+                history=RoundLog(events, ordered, opening),
+            )
+            restore_discards(b, table, [[], [68, 36], [], []], {})
+            self.assertEqual(p.is_valid, expected)
+            self.assertIn("2 次" if first else "1 次", next(cut_summary(events)))
+            if not expected:
+                p.reach_status = True
+                self.assertTrue(p.is_valid)
+                p.reach_status = False
+                self.assertFalse(list(cut_summary((*events, RoundEvent(3, "call", 1, "333m")))))
+
     def test_fixed_manifest_for_228_classifiers(self):
         keys = []
         for key, (count, layers) in FAMILIES.items():
@@ -119,6 +157,46 @@ class TestAdapter(unittest.TestCase):
         self.assertEqual(run(1), [1])
         self.assertEqual(run(2, honba=2), [2])
 
+    def test_late_cut_preserves_all_three_forecasts(self):
+        memory = ForecastMemory()
+        players = [
+            SimpleNamespace(discard34=[], prios_history=[], waiting_prediction=[])
+            for _ in range(4)
+        ]
+        table = SimpleNamespace(get_player=players.__getitem__)
+        bot = SimpleNamespace(
+            handle_opponent_discard=lambda i: players[i].prios_history.append(
+                len(players[i].discard34)
+            )
+        )
+
+        def run(events):
+            for i in range(1, 4):
+                players[i].discard34 = [int(e.tiles[0]) - 1 for e in events if e.seat == i]
+                players[i].prios_history = []
+            b = replace(
+                SAMPLES["普通舍牌"],
+                remaining=70 - len(events),
+                history=RoundLog(tuple(events), True),
+            )
+            memory.update(b, table, bot)
+            return [len(p.prios_history) for p in players[1:]]
+
+        for cut in (True, False):
+            for corrections in (dict(tiles="7p"), dict(riichi=True), dict(tsumogiri=not cut)):
+                memory = ForecastMemory()
+                events = []
+                for n in range(4):
+                    for seat in (1, 2, 3):
+                        events.append(RoundEvent(len(events) + 1, "discard", seat, f"{n+1}p"))
+                        run(events)
+                self.assertEqual(run(events), [4, 4, 4])
+                events[-1] = replace(events[-1], tsumogiri=cut)
+                self.assertEqual(run(events), [4, 4, 4])
+                self.assertEqual(run(events), [4, 4, 4])
+                events[-1] = replace(events[-1], **corrections)
+                self.assertEqual(run(events), [1, 1, 1])
+
     def test_claim_and_upgrade_restore_exact_duplicate_without_double_counting(self):
         log = RoundLog(
             (
@@ -206,7 +284,9 @@ class TestRealJianYang(unittest.TestCase):
             with self.subTest(action=action, hand=b.hand):
                 r = self.run_board(b)
                 self.assertEqual(r.get("strategy"), "JianYangAI")
-                self.assertEqual((r["action"], r.get("followTile", r.get("tile"))), (action, tile))
+                self.assertEqual(
+                    (r["action"], r.get("followTile", r.get("tile"))), (action, tile)
+                )
                 self.assertEqual(r, self.run_board(b))
                 self.assertIn("total", r)
 

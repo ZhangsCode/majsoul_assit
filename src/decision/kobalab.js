@@ -48,14 +48,16 @@ function simpleDiscard(state) {
   });
   // A ready but furiten hand cannot ron. Favor a live, non-furiten wait of
   // equal shanten before maximizing the raw number of improving tiles.
-  rows.sort((a,b) => a.shanten-b.shanten || Number(!a.total)-Number(!b.total) ||
+  const rank = (a,b) => a.shanten-b.shanten || Number(!a.total)-Number(!b.total) ||
     Number(a.furiten)-Number(b.furiten) || b.total-a.total ||
-    a.doraLoss-b.doraLoss || b.kinds-a.kinds || b.index-a.index);
+    a.doraLoss-b.doraLoss || b.kinds-a.kinds;
+  rows.sort((a,b)=>rank(a,b) || b.index-a.index);
+  const cutNote = require('./rules/cuts').cutTie(state, rows, rank, r=>MJ.parse(r.tile)[0], r=>r.kinds);
   const {furiten, ...best} = rows[0];
   const reason = !best.total ? '进张已见尽' : furiten ? '振听，仅可自摸' :
     rows.some(r => r.shanten===best.shanten && r.furiten && r.total>=best.total)
       ? '同向听，优先避振听' : '按向听和进张选择';
-  return {ok:true, action:'打', ...best, reason, partial:false,
+  return {ok:true, action:'打', ...best, reason:cutNote || reason, partial:false,
           doraNames:dora.map(MJ.name), doraCount:hand.reduce((n,t) => n+bonus(t),0)};
 }
 

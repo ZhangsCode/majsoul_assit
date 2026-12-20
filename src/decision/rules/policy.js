@@ -1,6 +1,7 @@
 /* A single visible snapshot in, a recommendation or status out. */
 'use strict';
 const MJ = require('./tiles.js');
+const {cutTie} = require('./cuts.js');
 const opening = require('./opening.js');
 const {winNow, scoreWaits, windCases} = require('./score.js');
 const LEVEL = ['现物','较低','中等','较高'];
@@ -296,6 +297,8 @@ function advise(s) {
     Number(x.furiten)-Number(y.furiten) || danger(x)-danger(y) || x.doraLoss-y.doraLoss;
   const rows = a.rows.sort(rank);
   let yakuHint=scoreTie(s,input,hand,rows,rank);
+  const cutNote = !partial && !special && !buttons.size &&
+    cutTie(s, rows, rank, r=>r.tile, r=>r.uke.length);
   const row = rows[0];
   const route = special && row.shanten <= 2 ? opening.route(hand,row,dead) : '';
   if (route === '国士无双') {
@@ -322,7 +325,7 @@ function advise(s) {
   const risk = reliable && threats.length ? LEVEL[danger(row)] : '';
   const safe = danger(row)>0 ? rows.find(r=>!danger(r)) : null;
   const tied = rows.filter(r=>r.shanten===row.shanten && r.total===row.total);
-  const reason = reachReason || (row.furiten ? '振听，仅可自摸' :
+  const reason = reachReason || cutNote || (row.furiten ? '振听，仅可自摸' :
     row.total===0 ? '注意进张已见尽' :
     risk==='现物' ? '保留进张，兼顾防守' :
     tied.some(r=>r.furiten) ? '同等进张，避免振听' :

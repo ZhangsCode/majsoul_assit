@@ -169,6 +169,7 @@ def journal_text(board):
         except Incomplete as exc:
             lines.append(f"MJAI 待核   {exc}")
         if board.history.ordered:
+            lines.extend(cut_summary(board.history.events))
             recent = [
                 SEATS[e.seat] + tile_name(e.tiles)
                 for e in board.history.events
@@ -202,6 +203,28 @@ def journal_text(board):
         if draws:
             lines.append("确认的自摸牌   " + " ".join(draws))
     return "\n".join(lines)
+
+
+def cut_summary(events):
+    """A run describes observed discards, never the probability of tenpai."""
+    for seat in range(1, 4):
+        count = 0
+        last = None
+        for event in events:
+            if event.seat != seat:
+                continue
+            if event.kind == "discard" and event.tsumogiri is True:
+                count += 1
+            else:
+                count = 0
+                last = (
+                    event.tiles
+                    if event.kind == "discard" and event.tsumogiri is False
+                    else None
+                )
+        if count:
+            prefix = f"手切{tile_name(last)}后" if last else ""
+            yield f"{SEATS[seat]}   {prefix}连续摸切 {count} 次"
 
 
 def dora_label(item):

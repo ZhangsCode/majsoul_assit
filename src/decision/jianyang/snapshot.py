@@ -1,6 +1,7 @@
 """Map visible, ordered faces to JianYangAI's table without a game client."""
 
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 from core.contracts import WINDS, Board, unpack
@@ -41,8 +42,13 @@ def classes(jy):
 
         @property
         def is_valid(self):
-            # No hand-vs-draw discard flag is ever fabricated.
-            return bool(self.discard136 and self.prios_history)
+            if not self.discard136 or not self.prios_history:
+                return False
+            # Use upstream's 0 = hand cut test only with full evidence.
+            # Never ignore an explicit reach, a meld or an unknown earlier cut.
+            if self.reach_status or self.meld136 or None in self.discard_types:
+                return True
+            return super().is_valid
 
     class Player(jy.MLAI):
         @property
@@ -65,7 +71,9 @@ def restore_discards(board, table, rivers, called):
     events = board.history.events if board.history else ()
     for seat in range(4):
         player = table.get_player(seat)
-        entries = [(i, e) for i, e in enumerate(events) if e.seat == seat and e.kind == "discard"]
+        entries = [
+            (i, e) for i, e in enumerate(events) if e.seat == seat and e.kind == "discard"
+        ]
         history = [e for _, e in entries]
         # Use the event index, not the step. Multiple discards by one player
         # can share a step if a capture starts partway through a hand.
@@ -73,8 +81,14 @@ def restore_discards(board, table, rivers, called):
         if history and live == unpack(board.rivers[seat]):
             ids = iter(rivers[seat])
             player.discard136 = [called[i] if i in called else next(ids) for i, _ in entries]
+            complete = board.history.ordered and board.history.opening is not None
+            player.discard_types = [
+                int(e.tsumogiri) if complete and type(e.tsumogiri) is bool else None
+                for e in history
+            ]
         else:
             player.discard136 = list(rivers[seat])
+            player.discard_types = [None] * len(player.discard136)
         if board.riichi[seat]:
             player.reach_status = True
             pos = board.riichi_at[seat] if board.riichi_at else None
@@ -106,7 +120,9 @@ def claim_ids(board, seat, group, ids, called):
             and len({face(t) for t in current}) == 1
             and Counter(original) <= Counter(current)
         )
-        if (not upgraded and Counter(original) != Counter(current)) or event.taken not in current:
+        if (
+            not upgraded and Counter(original) != Counter(current)
+        ) or event.taken not in current:
             continue
         before = [
             i
@@ -120,6 +136,23 @@ def claim_ids(board, seat, group, ids, called):
             called[key] = ids[unpack(group).index(event.taken)]
             return event.source, called[key]
     return None, None
+
+
+def _same_prefix(previous, current):
+    """Late cut labels do not change any of the 212 / 225 input features."""
+    if len(current) < len(previous):
+        return False
+    for old, new in zip(previous, current):
+        if old == new:
+            continue
+        if (
+            old.kind != "discard"
+            or old.tsumogiri is not None
+            or type(new.tsumogiri) is not bool
+            or replace(new, tsumogiri=None) != old
+        ):
+            return False
+    return True
 
 
 class ForecastMemory:
@@ -137,7 +170,7 @@ class ForecastMemory:
         if (
             not events
             or self.key != key
-            or events[: len(self.events)] != self.events
+            or not _same_prefix(self.events, events)
             or board.remaining > self.remaining
         ):
             self.previous.clear()
@@ -210,7 +243,9 @@ class Position:
                     seat != 0 and board.riichi[seat]
                 )
                 source, taken = claim_ids(board, seat, group, tiles, called)
-                player.meld136.append(meld(kind, sorted(tiles), not closed, taken, source, seat))
+                player.meld136.append(
+                    meld(kind, sorted(tiles), not closed, taken, source, seat)
+                )
                 for item in tiles:
                     table.revealed_tiles[item // 4] += 1
         restore_discards(board, table, self.rivers, called)
