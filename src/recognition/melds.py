@@ -119,11 +119,26 @@ def _restore_closed_kans(im, rows, scale, warnings):
 
 
 def _opponent_caps(im, seat, rows, scale):
-    """Two aligned identical faces bracketed by separate green backs and felt."""
-    if len(rows) != 2 or min(r[2] for r in rows) < 0.65:
+    """Two aligned faces of the same rank between distinct green backs."""
+    if len(rows) != 2:
         return False
-    if rows[0][1] != rows[1][1] or rows[0][1] in {"5m", "5s", "5p"}:
-        return False  # hidden red five cannot be verified
+    names = [row[1] for row in rows]
+    tile = _normal(names[0])
+    if _normal(names[1]) != tile:
+        return False
+    if tile in {"5m", "5s", "5p"}:
+        # Exactly one red five must be visible. Never infer it behind a cap.
+        red = "0" + tile[1]
+        if set(names) != {red, tile} or rows[names.index(tile)][2] < 0.65:
+            return False
+        _, _, confidence, (rx, ry, rw, rh) = rows[names.index(red)]
+        if confidence < (0.56 if red == "0s" else 0.65):
+            return False
+        face = im[ry : ry + rh, rx : rx + rw].astype(np.int16)
+        if np.mean((face[..., 2] - face[..., 1]) > 65) < 0.06:
+            return False
+    elif min(r[2] for r in rows) < 0.65:
+        return False
     _, _, _, (x, y, w, h) = rows[0]
     _, _, _, (a, b, c, d) = rows[1]
     dx, dy = a + (c - w) / 2 - x, b + (d - h) / 2 - y
@@ -151,6 +166,25 @@ def _opponent_caps(im, seat, rows, scale):
             return False
         colors.append(np.median(patch.reshape(-1, 3), axis=0))
     return np.linalg.norm(colors[0] - colors[1]) < 28
+
+
+def _expand_opponent_kans(im, seat, rows, scale):
+    """Preserve the neighboring face boxes while expanding a confirmed pair."""
+    expanded, closed = [], []
+    i = 0
+    while i < len(rows):
+        pair = rows[i : i + 2]
+        if not _opponent_caps(im, seat, pair, scale):
+            expanded.append(rows[i])
+            i += 1
+            continue
+        tile = _normal(pair[0][1])
+        closed.append(sorted(r[1] for r in pair) + [tile, tile])
+        expanded.extend(sorted(pair, key=lambda r: r[1]))
+        # Empty boxes cannot have independent numeral evidence.
+        expanded.extend((pair[1][0], tile, pair[1][2], ()) for _ in range(2))
+        i += 2
+    return expanded, closed
 
 
 def _melds(
@@ -397,20 +431,17 @@ def _melds(
             warnings.append(Issue("meld", seat))
             continue
         visible_boxes = [r[3] for r in rows]
-        if seat and opponent_ankan is not None and _opponent_caps(im, seat, rows, scale):
-            group = [rows[0][1]] * 4
-            opponent_ankan.append((seat, group))
-            if face_boxes is not None:
-                face_boxes[seat] = visible_boxes
-            result.append([group])
-            continue
+        closed = []
+        if seat and opponent_ankan is not None:
+            rows, closed = _expand_opponent_kans(im, seat, rows, scale)
+        measured = [r[3] for r in rows]
         if seat == 0:
             rows, closed_faces = _restore_closed_kans(im, rows, scale, warnings)
         else:
             rows = [r[:3] for r in rows]
         tiles = [name for _, name, _ in rows]
         if seat and _partition(tiles) is None:
-            for j, box in enumerate(visible_boxes):
+            for j, box in enumerate(measured):
                 alts = alternatives.get(tuple(box), ())
                 if rows[j][2] < 0.65 and len(alts) == 1 and next(iter(alts)) in tiles:
                     tiles[j] = next(iter(alts))
@@ -436,14 +467,14 @@ def _melds(
             # Consider a single, independently confirmed numeral correction.
             # Do not fill a missing face by copying a neighbouring pon.
             legal = []
-            for i, box in enumerate(visible_boxes):
+            for i, box in enumerate(measured):
                 for replacement in alternatives.get(tuple(box), ()):
                     revised = _partition(tiles[:i] + [replacement] + tiles[i + 1 :])
                     if revised:
                         legal.append(revised)
             if len(legal) == 1:
                 groups = legal[0]
-        if not groups and len(rows) > 3 and seat in (1, 3):
+        if not groups and not closed and len(rows) > 3 and seat in (1, 3):
             # A player avatar or the end of the wall occasionally enters
             # the outer edge of the strip. Drop a weak isolated detection
             # only if the remaining group is both contiguous and legal.
@@ -453,12 +484,14 @@ def _melds(
                 rows = rows[:-1] if seat == 1 else rows[1:]
                 visible_boxes.pop(pos)
                 groups = _partition([r[1] for r in rows])
-        if not groups:
+        if not groups or any(g not in groups for g in closed) or len(groups) > 4:
             if len(rows) >= 2:
                 warnings.append(Issue("meld", seat))
             result.append([])
         else:
             result.append(groups)
+            if closed:
+                opponent_ankan.extend((seat, g) for g in closed)
             if face_boxes is not None:
                 # Annotate only measured faces. Hidden kan caps have no face box.
                 face_boxes[seat] = visible_boxes

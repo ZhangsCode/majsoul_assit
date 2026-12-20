@@ -10,7 +10,14 @@ import numpy as np
 from core.contracts import Analysis, Observation, Settlement
 from desktop.debug import Recorder, issue, masked, MORTAL
 from desktop.session import Session
-from tools.debug_report import compare, load, report, response_windows, image_status
+from tools.debug_report import (
+    compare,
+    discard_readbacks,
+    load,
+    report,
+    response_windows,
+    image_status,
+)
 from test_mortal import draw, incoming
 
 
@@ -29,6 +36,88 @@ def sample(b=None, origin=MORTAL):
 
 
 class TestDebug(unittest.TestCase):
+    def test_unread_flash_is_not_acknowledgement_and_locked_meld_is_recorded(self):
+        from core.contracts import Issue
+
+        r = Recorder(self.home)
+        r.enable(True)
+        a = sample()
+        r.record("mortal", a, 1, self.frame, automatic=True)
+        r.clicked("舍牌", replace(a, continuation=True))
+        flash = Analysis(Observation(draw(tile="2m")), dict(ok=False, message="牌形已完成"))
+        r.record("mortal", flash, 1.5, self.frame, automatic=True)
+        r.record("mortal", a, 4.2, self.frame, automatic=True)
+        b = replace(draw(), riichi=(True, False, False, False), warnings=(Issue("meld", 1),))
+        locked = Analysis(Observation(b), dict(ok=False, message="已立直，停止提示"))
+        r.record("mortal", locked, 5, self.frame, automatic=True)
+        r.close()
+        rows = load(self.home)[1]
+        self.assertEqual(report(rows)[0], Counter(chain=1, unread=1, stalled=1, unclear=1))
+        self.assertEqual(next(t["receipt"] for t in rows if t["kind"] == "stalled"), 3)
+
+    def test_follow_up_inherits_exact_strategy_only_after_pass(self):
+        from execution.planner import Planner
+        from test_execution import SIZE, read
+
+        for button, flag in (("立直", "declinedReach"), ("杠", "declinedKan")):
+            for strategy in (MORTAL, "日麻规则"):
+                p = Planner()
+                b = draw(actions=(button, "过"))
+                a = read(b, indices=[13], tile="1p", strategy=MORTAL, **{flag: True})
+                c = read(draw(), indices=[13], tile="1p", strategy=strategy)
+                for t, frame, label in ((0, a, "过"), (1, c, "舍牌")):
+                    self.assertIsNone(p.observe(frame, SIZE, t))
+                    step = p.observe(frame, SIZE, t + 0.31)
+                    self.assertEqual(step.label, label)
+                    p.sent(step, t + 0.42)
+                self.assertEqual(p.pending.can_retry, strategy == MORTAL)
+                self.assertIsNone(p.observe(c, SIZE, 2.65, pointer_clear=True, timer=1))
+                for t in (3.94, 4.27):
+                    step = p.observe(c, SIZE, t, pointer_clear=True, timer=(1 << 350) - 1)
+                if strategy == MORTAL:
+                    self.assertTrue(step and step.retry)
+                    self.assertEqual(step.move.strategy, MORTAL)
+                else:
+                    self.assertIsNone(step)
+
+    def test_readback_ignores_warning_and_does_not_cross_round_or_input(self):
+        b = draw().to_wire()
+        stamp = "2026-12-20T23:24:"
+
+        def state(i, t, **changes):
+            return dict(
+                id=i, kind="frame", state=dict(b, **changes), reply=dict(ok=True), time=stamp + t
+            )
+
+        click = dict(
+            id=2, kind="chain", frame=1, label="舍牌", reply=dict(tile="1p"), time=stamp + "43"
+        )
+        start = [
+            state(1, "42"),
+            click,
+            state(3, "44", rivers=["9s", "", "", ""], warnings=[{"kind": "river"}]),
+        ]
+        end = state(4, "55", rivers=["1p", "", "", ""], riichi=[True, False, False, False])
+        end["reply"] = dict(ok=False, message="已立直，停止提示")
+        self.assertEqual(list(discard_readbacks(start + [end])), [(2, "1p", "1p", 4, 12.0)])
+        for boundary in (
+            state(5, "45", honba=1),
+            dict(id=5, kind="click"),
+            dict(id=5, kind="stop"),
+        ):
+            self.assertEqual(
+                list(discard_readbacks(start + [boundary, end])), [(2, "1p", None, None, None)]
+            )
+        journal = state(
+            6,
+            "46",
+            history=dict(
+                ordered=True,
+                events=b["history"]["events"] + [dict(kind="discard", seat=0, tiles="2s", step=2)],
+            ),
+        )
+        self.assertEqual(list(discard_readbacks(start + [journal])), [(2, "1p", "2s", 6, 3.0)])
+
     def test_retry_logged_separately_and_clock_requires_color_gradient(self):
         from execution.visual import turn_timer
 
@@ -120,9 +209,7 @@ class TestDebug(unittest.TestCase):
         rows = [dict(id=1, kind="frame", state=draw().to_wire())]
         for i, action in enumerate([old, fallback, old, old, old], 2):
             rows.append(
-                dict(
-                    id=i, kind="click", engine="mortal", frame=1 if i < 6 else -1, reply=action
-                )
+                dict(id=i, kind="click", engine="mortal", frame=1 if i < 6 else -1, reply=action)
             )
         rows.append(dict(id=7, kind="chain", engine="mortal", frame=1, reply=old))
         answers = iter((old, old, dict(old, tile="2p"), fallback))
@@ -305,9 +392,7 @@ class TestDebug(unittest.TestCase):
         self.assertFalse(Session._recovering(host, "rules", act, 10))
         self.assertFalse(
             check(
-                sample(
-                    replace(draw(), history=replace(draw().history, opening=None)), "日麻规则"
-                ),
+                sample(replace(draw(), history=replace(draw().history, opening=None)), "日麻规则"),
                 12,
             )
         )

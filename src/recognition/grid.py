@@ -179,7 +179,9 @@ def side_cells(im, boxes, scale, top):
         _, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
         possible = []
         for a, b, w, h, area in stats[1:]:
-            if area < 0.00038 * scale**2:
+            # Quantize once. At 720px a narrow, ink-heavy red five can
+            # have exactly 54 white pixels between two genuine seams.
+            if area < int(0.00038 * scale**2):
                 continue
             x, y, w, h = x0 + int(a), y0 + int(b), int(w), int(h)
             u, v = (x + w / 2 - center) / scale, (y + h / 2 - top) / scale

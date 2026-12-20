@@ -99,6 +99,7 @@ class Step:
     confirm: bool = False
     selection_state: tuple = ()
     retry: bool = False
+    retry_eligible: bool = True
 
     @property
     def point(self):
@@ -113,6 +114,7 @@ class Step:
         return (
             self.kind,
             self.confirm,
+            self.retry_eligible,
             self.selection_state,
             self.label,
             self.index,
@@ -239,6 +241,7 @@ class Planner:
             self.pending = Pending(step, now, step.kind == "hand")
             self.pending.can_retry = bool(
                 step.kind == "hand"
+                and step.retry_eligible
                 and step.move.action == "打"
                 and not step.move.before.actions
                 and not step.move.before.melds
@@ -479,7 +482,25 @@ class Planner:
             i = m.indices[0]
             if m.action == "打":
                 need(result.reply.get("tile") == m.tile, "前后建议不同")
-            return Step(Move(b, "打", (i,), m.tile), "hand", hand_target(lay, i), "舍牌", i)
+            # A pass hides the optional buttons but preserves the strategy
+            # behind the discard. A real reach selection must never retry
+            # flat, nor may a different copy or engine inherit that right.
+            eligible = (
+                m.action == "打"
+                and bool(m.strategy)
+                and set(old.actions) <= {"过", "杠", "立直"}
+                and result.reply.get("strategy") == m.strategy
+                and tuple(result.reply.get("indices", ())) == (i,)
+                and result.reply.get("tile") == m.tile
+            )
+            return Step(
+                Move(b, "打", (i,), m.tile, strategy=m.strategy),
+                "hand",
+                hand_target(lay, i),
+                "舍牌",
+                i,
+                retry_eligible=eligible,
+            )
         elif m.action in CALLS:
             need(same_winds, "复核鸣牌后的风位")
             if lay.choices and step.kind == "button":

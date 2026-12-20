@@ -43,6 +43,39 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+    def test_red_five_kan_followed_by_a_pon_at_fourteen_widths(self):
+        raw = fixture("riichi-8m")
+        raw[:835] = 0  # keep a hand anchor, remove unrelated rivers
+        raw[34:274, 1454:1608] = fixture("ankan-05s-pon-2m")
+        for w in (1920, 1760, 1664, 1600, 1440, 1366, 1280, 1200, 1080, 1024, 960, 854, 800, 720):
+            with self.subTest(width=w):
+                d = recognize_frame(
+                    cv2.resize(raw, (w, round(w * 1009 / 1920)), interpolation=cv2.INTER_AREA)
+                )
+                self.assertEqual(d["opponentAnkan"], [(1, "0555s")])
+                self.assertEqual(d["callGroups"][1], ["0555s", "222m"])
+                self.assertEqual(len(d["meld_boxes"][1]), 5)
+                self.assertFalse(any(w.kind == "meld" for w in d["warnings"]))
+        for start, end in ((34, 65), (119, 149), (66, 91)):
+            partial = raw.copy()
+            partial[start:end, 1454:1570] = 0
+            d = recognize_frame(partial)
+            self.assertEqual(d["opponentAnkan"], [])
+            self.assertIn(Issue("meld", 1), d["warnings"])
+
+    def test_hidden_red_five_cannot_be_assumed(self):
+        from recognition.melds import _opponent_caps
+
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        raw[34:274, 1454:1608] = fixture("ankan-05s-pon-2m")
+        pair = [(65, "0s", 0.7, (1475, 65, 65, 35)), (91, "5s", 0.78, (1483, 91, 66, 36))]
+        self.assertTrue(_opponent_caps(raw, 1, pair, 1009))
+        for left, right in (("5s", "5s"), ("0s", "0s"), ("0s", "5p"), ("0s", "6s")):
+            changed = [(y, t, q, box) for (y, _, q, box), t in zip(pair, (left, right))]
+            self.assertFalse(_opponent_caps(raw, 1, changed, 1009))
+        raw[65:100, 1475:1540, 2] = 0
+        self.assertFalse(_opponent_caps(raw, 1, pair, 1009))
+
     def test_identical_decline_kan_can_choose_between_white_and_south(self):
         # Isolate the 4 relevant scores of the 9s ankan opportunity.
         choices = [dict(action="打", tile=t, declinedKan=True) for t in ("5z", "2z")]
@@ -55,9 +88,7 @@ class TestDeclaration(unittest.TestCase):
         self.assertEqual(_robust_discard(choices, scores), answer)
         for change in (dict(action="暗杠"), dict(declinedKan=False), dict(declinedDraw=True)):
             with self.assertRaises(Unavailable):
-                _robust_discard(
-                    [dict(choices[0], **change), choices[1]], scores, declined=buttons
-                )
+                _robust_discard([dict(choices[0], **change), choices[1]], scores, declined=buttons)
         for invalid in (
             dict(mask_bits=mask ^ (1 << 42) ^ (1 << 41)),
             dict(q_values=[0, 0, 1, 1]),
@@ -72,9 +103,7 @@ class TestDeclaration(unittest.TestCase):
             dict(is_greedy=True, mask_bits=mask, q_values=q)
             for q in ([0.12, 0.14, 0.10], [0.22, 0.13, 0.10])
         ]
-        self.assertEqual(
-            _robust_discard(choices, scores, declined={"立直", "过"})["tile"], "2z"
-        )
+        self.assertEqual(_robust_discard(choices, scores, declined={"立直", "过"})["tile"], "2z")
         with self.assertRaises(Unavailable):
             _robust_discard(
                 [choices[0], dict(choices[1], action="立直")], scores, declined={"立直", "过"}
@@ -246,9 +275,7 @@ class TestDeclaration(unittest.TestCase):
                 self.assertEqual(2 * sum(row[i] for row in rows), len(rows))
                 for j in range(i):
                     self.assertEqual(len({(row[i], row[j]) for row in rows}), 4)
-        b = board_from_state(
-            json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8"))
-        )
+        b = board_from_state(json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8")))
         ev = tuple(
             replace(e, tsumogiri=None) if e.kind == "discard" and e.seat and e.step < 20 else e
             for e in b.history.events
@@ -288,9 +315,7 @@ class TestDeclaration(unittest.TestCase):
         five = dict(action="打", tile="5p", indices=[6])
         eight = dict(action="打", tile="8s", indices=[13])
         votes = [five, eight]
-        self.assertEqual(
-            _robust_discard(votes, [score(0.413, 0.224), score(0.270, 0.309)]), five
-        )
+        self.assertEqual(_robust_discard(votes, [score(0.413, 0.224), score(0.270, 0.309)]), five)
         for bad in (
             None,
             score(0.45, 0.15),
@@ -420,9 +445,7 @@ class TestDeclaration(unittest.TestCase):
         class Local(Fake):
             local = True
 
-        b = board_from_state(
-            json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8"))
-        )
+        b = board_from_state(json.loads((ROOT / "examples/unknown-dealer.json").read_text("utf8")))
         events = list(b.history.events)
         for i in [i for i, e in enumerate(events) if e.seat and e.kind == "discard"][:6]:
             events[i] = replace(events[i], tsumogiri=None)

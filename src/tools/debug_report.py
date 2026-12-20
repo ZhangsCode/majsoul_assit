@@ -3,8 +3,10 @@
 import argparse
 import json
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
+from core.contracts import unpack
 from core.wire import board_from_state
 from desktop.debug import HOME, MORTAL, OWN_FILE
 
@@ -127,6 +129,67 @@ def response_windows(rows):
         yield finish(False)
 
 
+def discard_readbacks(rows):
+    """Compare each submitted discard with the next clear river or journal.
+
+    The elapsed time includes capture and analysis delays. The game can
+    auto-discard the same tile on timeout, so a match does not prove a click.
+    """
+    frames = {r["id"]: r for r in rows}
+    fields = ("round", "seat", "handNumber", "honba")
+    for index, receipt in enumerate(rows):
+        if receipt["kind"] not in ("click", "chain") or receipt.get("label") != "舍牌":
+            continue
+        target = receipt.get("reply", {}).get("tile")
+        old = frames.get(receipt.get("frame"), {}).get("state") or {}
+        proof = seen = delay = None
+        if target and old.get("rivers") and all(old.get(k) is not None for k in fields):
+            river = unpack(old["rivers"][0])
+            previous = (old.get("history") or {}).get("events", [])
+            for j in range(index + 1, len(rows)):
+                row = rows[j]
+                if row["kind"] in ("click", "chain", "start", "stop") or (
+                    row.get("automatic") is False
+                    or row.get("engine", receipt.get("engine")) != receipt.get("engine")
+                ):
+                    break
+                b = row.get("state") or {}
+                if (
+                    row["kind"] not in ("frame", "history", "fallback")
+                    or not b.get("rivers")
+                    or b.get("warnings")
+                    or not (row.get("reply", {}).get("ok") or (b.get("riichi") or [False])[0])
+                    or any(b.get(k) is None for k in fields)
+                ):
+                    continue
+                if any(b[k] != old[k] for k in fields):
+                    break
+                current = unpack(b["rivers"][0])
+                log = b.get("history") or {}
+                events = log.get("events", [])
+                n = len(previous)
+                if len(current) > len(river) and current[: len(river)] == river:
+                    seen = current[len(river)]
+                elif (
+                    n
+                    and log.get("ordered")
+                    and len(events) > n
+                    and events[:n] == previous
+                    and events[n].get("kind") == "discard"
+                    and events[n].get("seat") == 0
+                ):
+                    seen = events[n].get("tiles")
+                if seen:
+                    proof = row["id"]
+                    if row.get("time") and receipt.get("time"):
+                        delay = (
+                            datetime.fromisoformat(row["time"])
+                            - datetime.fromisoformat(receipt["time"])
+                        ).total_seconds()
+                    break
+        yield receipt["id"], target, seen, proof, delay
+
+
 def image_status(row, home):
     name = row.get("image", "")
     if not OWN_FILE.fullmatch(name) or not name.endswith(".png"):
@@ -142,6 +205,21 @@ def display(rows, home=HOME):
     print("其中使用切法抽样的提交", counts["sampled"], "（可与评分决策重叠）")
     print("单独执行的组合、立直选牌或鸣后舍牌", counts["chain"])
     print("已复核倒计时的同位置补点", counts["retry"])
+    checks = list(discard_readbacks(rows))
+    if checks:
+        same = sum(bool(tile and tile == seen) for _, tile, seen, _, _ in checks)
+        late = sum(delay is not None and delay >= 8 for *_, delay in checks)
+        print(
+            f"舍牌回读（含后续舍牌） {len(checks)}  相符 {same}  "
+            f"未读到 {sum(not t[2] for t in checks)}  至少 8 秒后才读到 {late}"
+        )
+        for number, target, seen, proof, delay in checks:
+            if not seen:
+                print(f"  #{number} 预期 {target} · 未见清晰回读，可能仍在进行")
+            elif seen != target or (delay is not None and delay >= 8):
+                elapsed = f" · {delay:.1f} 秒后" if delay is not None else ""
+                print(f"  #{number} 预期 {target}{elapsed} · #{proof} 读到 {seen}")
+        print("回读只核对牌河或逐巡的新牌，不能排除客户端超时自动出牌。")
     for row in rows:
         if row["kind"] == "stalled":
             print(

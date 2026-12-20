@@ -99,7 +99,12 @@ def issue(result, engine):
     if obs.modal or obs.settlement or obs.layout.choices:
         return "", ""
     if b and b.riichi[0] and not b.actions and not obs.status:
-        return "", ""  # The game performs locked discards, including on a repeat frame.
+        # The client discards automatically, but an unread opponent meld
+        # can still break the replay needed at our next winning prompt.
+        melds = [w for w in b.warnings if w.kind == "meld" and w.seat in (1, 2, 3)]
+        if melds:
+            return "unclear", "、".join(f"{w.kind}:{w.seat}:{w.indices}" for w in melds)
+        return "", ""
     if not r.get("ok"):
         return "unread", obs.status or r.get("message", "无建议")
     if b and (b.size == 14 or b.actions) and r.get("action") != "等待":
@@ -242,7 +247,9 @@ class Recorder:
             start, receipt, previous = self.watch
             if not automatic or stamp - start > 8:
                 self.watch = None
-            elif table and not obs.status and not b.warnings:
+            # An occluded tile may look like a winning hand for one frame.
+            # A failed analysis is not confirmation that the game advanced.
+            elif table and r.get("ok") and not obs.status and not b.warnings:
                 signature = self._signature(b)
                 if signature != previous:
                     self.watch = None
