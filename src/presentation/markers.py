@@ -12,6 +12,8 @@ from .text import caption, dora_label, explanation, subtext, winds
 MINT = "#6CFFD3"
 GOLD = "#FFCF5D"
 INK = "#092d2a"
+# Mode, recommendation, engine, reason, hand, dora, winds/tiles left.
+STRIP_SPANS = (257, 228, 200, 244, 216, 175, 168)
 
 
 def paint(p, sz, item, details=True, safety=True):
@@ -109,58 +111,60 @@ def paint(p, sz, item, details=True, safety=True):
     # On a 960px client the top edge of a meld can start at y=16.
     strip_scale = min(1.0, min(w * 9 / 16, h) * 0.029 / (27 * factor))
     p.scale(1, strip_scale)
-    left = caption(item)
-    pieces = [(left, color, 15 if quiet else 17, True)]
-    if item.get("autoNote"):
-        pieces.insert(0, (item["autoNote"], "#FFD379", 14, True))
-    if item.get("strategy"):
-        pieces.append(
-            (
-                item["strategy"]
-                + (" · " + item["strategyNote"] if item.get("strategyNote") else ""),
-                "#a6dfd1",
-                13,
-                False,
-            )
-        )
-    if details:
-        if item.get("previous"):
-            pieces.append(("刚才  " + item["previous"], "#fff9eb", 14, False))
-        elif explanation(item) and (
-            a != "等待" or item.get("shanten") == 0 or item.get("yakuHint")
-        ):
-            pieces.append((explanation(item), "#fff9eb", 14, False))
-        if subtext(item):
-            pieces.append((subtext(item), "#e4f3e9", 14, False))
-    if quiet and item.get("meldCount"):
-        pieces.append((str(item["meldCount"]) + " 组副露", "#c6e0de", 14, False))
-    if dora_label(item):
-        pieces.append(
-            (dora_label(item), "#ffde87" if item.get("doraNames") else "#ffaf91", 14, False)
-        )
-    if a != "状态" or item.get("round") or item.get("seat"):
-        pieces.append((winds(item), "#a6dfd1", 14, False))
-    widths = [font(size, bold).horizontalAdvance(words) + 3 for words, _, size, bold in pieces]
-    width = sum(widths) + 18 * (len(pieces) - 1) + 28
-    if width > w / factor - 12:
-        p.scale((w / factor - 12) / width, 1)
-        w = factor * (width + 12)
+    # All seven cells keep their positions, even in a status-only frame.
+    # Scale for the client once, never for the current text.
+    gap = 16
+    width = sum(STRIP_SPANS) + gap * (len(STRIP_SPANS) - 1) + 26
+    scale_x = min(1.0, (w / factor - 12) / width)
+    p.scale(scale_x, 1)
     height = 25
-    x = (w / factor - width) * 0.5
+    x = (w / factor / scale_x - width) * 0.5
     y = 1
     p.setPen(QPen(QColor("#87589989"), 1))
     p.setBrush(QColor(6, 31, 34, 235))
     p.drawRoundedRect(QRectF(x, y, width, height), 8, 8)
-    x += 14
-    for i, ((words, c, size, bold), span) in enumerate(zip(pieces, widths)):
+    x += 13
+    cells = strip_cells(item, details, color)
+    for i, ((words, c, size, bold), span) in enumerate(zip(cells, STRIP_SPANS)):
         if i:
             p.setPen(QColor("#55746f"))
-            p.drawLine(QPointF(x - 10, y + 7), QPointF(x - 10, y + height - 7))
-        p.setPen(QColor(c))
-        font(size, bold)
-        p.drawText(QRectF(x, y, span, height), Qt.AlignVCenter | Qt.AlignLeft, words)
-        x += span + 18
+            p.drawLine(QPointF(x - gap / 2, y + 7), QPointF(x - gap / 2, y + height - 7))
+        if words:
+            p.setPen(QColor(c))
+            metrics = font(size, bold)
+            # Keep the actual discard at the end of long action captions.
+            mode = Qt.ElideMiddle if i == 1 and not quiet else Qt.ElideRight
+            line = metrics.elidedText(words, mode, span - 3)
+            p.drawText(QRectF(x, y, span, height), Qt.AlignVCenter | Qt.AlignLeft, line)
+        x += span + gap
     p.restore()
+
+
+def strip_cells(item, details, color):
+    action = item["action"]
+    quiet = action in ("等待", "状态")
+    strategy = item.get("strategy", "")
+    if strategy and item.get("strategyNote"):
+        strategy += " · " + item["strategyNote"]
+    reason = ""
+    if details:
+        if item.get("previous"):
+            reason = "刚才  " + item["previous"]
+        elif action != "等待" or item.get("shanten") == 0 or item.get("yakuHint"):
+            reason = explanation(item)
+    stats = subtext(item) if details else ""
+    if quiet and item.get("meldCount"):
+        stats = "  ·  ".join(filter(None, (stats, str(item["meldCount"]) + " 组副露")))
+    show_winds = action != "状态" or item.get("round") or item.get("seat")
+    return (
+        (item.get("autoNote", "仅提示 · F8 开启自动打牌"), "#FFD379", 14, True),
+        (caption(item), color, 15 if quiet else 17, True),
+        (strategy, "#a6dfd1", 13, False),
+        (reason, "#fff9eb", 14, False),
+        (stats, "#e4f3e9", 14, False),
+        (dora_label(item), "#ffde87" if item.get("doraNames") else "#ffaf91", 14, False),
+        (winds(item) if show_winds else "", "#a6dfd1", 14, False),
+    )
 
 
 class Markers(QWidget):

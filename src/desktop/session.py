@@ -17,6 +17,7 @@ CHECK_MS = 100
 FRESH_SECONDS = 1.18
 CLEAR_SECONDS = 1.42
 RECHECK_MS = 190
+REFOCUS_SECONDS = 3.0
 
 
 class Session(QObject):
@@ -32,6 +33,7 @@ class Session(QObject):
         player: Controller | None = None,
         debug=None,
         locate=foreground,
+        refocus=None,
         grab=capture,
         clock=time.monotonic,
     ):
@@ -43,6 +45,8 @@ class Session(QObject):
         if player is not None:
             player.changed.connect(self._mode)
         self.locate = locate
+        self.refocus = refocus
+        self.focus_at = None
         self.grab = grab
         self.clock = clock
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="table")
@@ -150,10 +154,14 @@ class Session(QObject):
         if self.closing or self.player is None or self.player.active == enabled:
             return
         self.invalidate()
+        self.focus_at = None
         if enabled:
             self.player.arm()
             if not self.running:
                 self.hold_input("已暂停，继续后恢复")
+            elif self.player.active and self.refocus:
+                self.focus_at = self.clock()
+                self.review()
         else:
             self.player.stop()
         if self.running and self.target is not None:
@@ -194,6 +202,7 @@ class Session(QObject):
         if self.closing:
             return
         self.running = not paused
+        self.focus_at = None
         if paused:
             self.hold_input("已暂停，继续后恢复")
         self.target = None
@@ -204,7 +213,18 @@ class Session(QObject):
             self.view.status("等待雀魂回到前台", "切回四人牌桌即可继续识别。")
             self.review()
             if self.player is not None and self.player.active:
-                self.hold_input("复核当前牌桌" if self.target else "等待雀魂回到前台")
+                self.hold_input("复核当前牌桌" if self.target else "等待自动切回雀魂")
+
+    def _review_focus(self, rect):
+        if rect is not None or not self.refocus or not self.player or not self.player.active:
+            self.focus_at = None
+            return
+        now = self.clock()
+        if self.focus_at is None:
+            self.focus_at = now + REFOCUS_SECONDS
+        elif now >= self.focus_at and not self.switching:
+            self.focus_at = now + REFOCUS_SECONDS
+            self.refocus(self.last_window)
 
     def review(self):
         if self.closing or not self.running:
@@ -222,6 +242,9 @@ class Session(QObject):
             self.invalidate(new_window=changed)
             if not rect:
                 self.view.status("等待雀魂回到前台", "切回四人牌桌即可继续识别。")
+        # Cancel stale clicks and frames before requesting activation. Only a
+        # subsequent, independent foreground check may re-establish the target.
+        self._review_focus(rect)
         if self.shown_at is not None and self.clock() - self.shown_at > CLEAR_SECONDS:
             self.view.clear()
             self.shown_at = None

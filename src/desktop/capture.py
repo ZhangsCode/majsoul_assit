@@ -10,16 +10,21 @@ from PyQt5.QtGui import QGuiApplication, QImage
 GAME = {"jantama_mahjongsoul.exe", "mahjongsoul.exe", "jantama.exe", "majsoul.exe"}
 
 
+def is_game_window(hwnd):
+    """Check identity independently of focus, including minimized clients."""
+    if not hwnd or not win32gui.IsWindowVisible(hwnd):
+        return False
+    title = win32gui.GetWindowText(hwnd).strip().lower()
+    if not any(t in title for t in ("雀魂", "mahjong soul", "mahjongsoul", "じゃんたま")):
+        return False
+    pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+    return psutil.Process(pid).name().lower() in GAME
+
+
 def foreground():
     try:
         hwnd = win32gui.GetForegroundWindow()
-        if not hwnd or win32gui.IsIconic(hwnd) or not win32gui.IsWindowVisible(hwnd):
-            return None
-        text = win32gui.GetWindowText(hwnd).strip().lower()
-        if not any(t in text for t in ["雀魂", "mahjong soul", "mahjongsoul", "じゃんたま"]):
-            return None
-        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-        if psutil.Process(pid).name().lower() not in GAME:
+        if not hwnd or win32gui.IsIconic(hwnd) or not is_game_window(hwnd):
             return None
         x, y = win32gui.ClientToScreen(hwnd, (0, 0))
         _, _, w, h = win32gui.GetClientRect(hwnd)

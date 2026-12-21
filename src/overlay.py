@@ -132,6 +132,7 @@ def run():
     from desktop.autoplay import Autoplay
     from desktop.capture import foreground
     from desktop.debug import Recorder
+    from desktop.focus import request_focus
     from desktop.pointer import WindowsPointer
     from desktop.session import Session
     from presentation.panel import Panel
@@ -170,7 +171,9 @@ def run():
         if options.trace_actions:
             trace_actions(player)
         debug = Recorder()
-        session = Session(build_pipeline(config), panel, player=player, debug=debug)
+        session = Session(
+            build_pipeline(config), panel, player=player, debug=debug, refocus=request_focus
+        )
         panel.debug.toggled.connect(debug.enable)
         panel.debug.setChecked(options.debug)
         player.clicked.connect(debug.clicked)

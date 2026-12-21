@@ -175,12 +175,12 @@ class Panel(QWidget):
         auto_layout.setSpacing(4)
         mode = QHBoxLayout()
         self.auto = QCheckBox("自动打牌")
-        self.auto.setToolTip("F8 开关自动打牌、结算和再来一场。切出暂停点击，切回后继续。")
+        self.auto.setToolTip("F8 开启自动打牌、结算和再来一场。切出约 3 秒后自动切回雀魂。")
         self.auto.toggled.connect(self.autoChanged.emit)
         mode.addWidget(self.auto)
         mode.addStretch()
         mode.addWidget(label("F8  开关", "key"))
-        self.mode_note = label("F8 开关自动打牌。开启后会自动结算并再来一场。", wrap=True)
+        self.mode_note = label("F8 开启后自动切回雀魂、打牌、结算并再来一场。", wrap=True)
         auto_layout.addLayout(mode)
         auto_layout.addWidget(self.mode_note)
         layout.addWidget(self.controls)
@@ -375,7 +375,7 @@ class Panel(QWidget):
             self.stopped_at = time.monotonic()
             self.last_action = ""
         self.active = active
-        self.indicator = ("自动 · " + note + "   F8 关闭") if active else "仅提示 · " + note
+        self.indicator = ("自动 · F8 关闭  " if active else "仅提示 · ") + note
         self.mode_note.setText(note)
         if self.auto.isChecked() != active:
             self.auto.blockSignals(True)

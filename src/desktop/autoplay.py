@@ -60,7 +60,7 @@ class Autoplay(QObject):
             self.stop("F8 不可用，未开启自动打牌")
             return
         self.active = True
-        self.changed.emit(True, "等待雀魂回到前台")
+        self.changed.emit(True, "正在切回雀魂，F8 关闭自动打牌")
         try:
             self.review(self.locate())
         except Exception:
@@ -105,7 +105,7 @@ class Autoplay(QObject):
             return
         if rect != self.bound:
             self.bound = rect
-            note = "等待雀魂回到前台" if rect is None else "复核当前牌桌"
+            note = "等待自动切回雀魂，F8 可关闭" if rect is None else "复核当前牌桌"
             self.hold(note, context_lost=True)
         elif self.busy:
             try:

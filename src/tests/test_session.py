@@ -4,6 +4,7 @@ import os
 import time
 import unittest
 from concurrent.futures import Future
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
@@ -161,6 +162,63 @@ class TestSession(unittest.TestCase):
         self.assertFalse(self.view.visible)
         self.s.close()
         self.assertTrue(self.s.pipeline.closed)
+
+    def test_focus_recovery_is_armed_only_and_drops_pending_work(self):
+        from desktop.autoplay import Autoplay
+
+        desktop = [None]
+        calls = []
+        pointer = Mock()
+        player = Autoplay(pointer, locate=lambda: desktop[0])
+        station = Session(
+            StubPipeline(),
+            self.view,
+            player=player,
+            locate=lambda: desktop[0],
+            refocus=calls.append,
+            grab=self.s.grab,
+            clock=lambda: self.now,
+        )
+        self.addCleanup(station.close)
+        station.review()
+        self.assertFalse(calls)
+        station.toggle_automatic()
+        self.assertEqual(calls, [None])
+        desktop[0] = self.rect
+        station.review()
+        old = station.epoch
+        player.request = object()
+        desktop[0] = None
+        station.review()
+        self.assertFalse(player.busy)
+        self.now += 2.95
+        station.sample()
+        self.assertEqual(calls, [None])
+        self.now += 0.1
+        station.sample()
+        station.review()
+        self.assertEqual(calls, [None, self.rect[0]])
+        self.assertFalse(self.grabs)
+        self.now += 3.1
+        station.review()
+        self.assertEqual(calls, [None, self.rect[0], self.rect[0]])
+        desktop[0] = self.rect
+        station.review()
+        f = Future()
+        f.set_result("old")
+        station.finish((old, self.now, self.rect, f))
+        self.assertFalse(self.view.items)
+        pointer.click.assert_not_called()
+        desktop[0] = None
+        station.review()
+        station.set_paused(True)
+        self.now += 6
+        station.review()
+        station.set_paused(False)
+        station.toggle_automatic()
+        self.now += 6
+        station.review()
+        self.assertEqual(len(calls), 3)
 
     def test_late_results_cannot_reappear(self):
         self.s.review()
