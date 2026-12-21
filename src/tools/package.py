@@ -38,6 +38,7 @@ DOCS = (
     "docs/engine.png",
     "docs/mortal.png",
     "docs/debug.png",
+    "docs/strip.png",
     "docs/readings.png",
     "docs/kan-comparison.png",
     "docs/sequence.png",

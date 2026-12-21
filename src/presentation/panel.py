@@ -386,9 +386,7 @@ class Panel(QWidget):
             self.controls.setProperty("active", active)
             self.controls.style().unpolish(self.controls)
             self.controls.style().polish(self.controls)
-        if self.markers.item:
-            self.markers.item["autoNote"] = self.indicator
-            self.markers.update()
+        self.markers.mode(self.indicator)
 
     def receipt(self, label: str, result: Analysis):
         """Keep the strategic reason legible once the button or hand is gone."""

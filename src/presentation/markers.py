@@ -3,24 +3,26 @@
 from statistics import median
 
 from core import APP_NAME
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QWidget
 
-from .text import caption, dora_label, explanation, subtext, winds
+from . import strip
 
 MINT = "#6CFFD3"
 GOLD = "#FFCF5D"
 INK = "#092d2a"
-# Mode, recommendation, engine, reason, hand, dora, winds/tiles left.
-STRIP_SPANS = (257, 228, 200, 244, 216, 175, 168)
 
 
-def paint(p, sz, item, details=True, safety=True):
+def _scale(w, h):
+    return max(0.68, min(1.8, min(w / 1750, h / 960)))
+
+
+def paint(p, sz, item, details=True, safety=True, *, line=None, current=None):
     if not item or not item.get("ok"):
         return
     w, h = sz
-    factor = max(0.68, min(1.8, min(w / 1750, h / 960)))
+    factor = _scale(w, h)
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.TextAntialiasing)
     p.save()
@@ -48,7 +50,9 @@ def paint(p, sz, item, details=True, safety=True):
         p.setPen(QPen(QColor(INK), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(QColor(color))
         p.drawPolygon(
-            QPolygonF([QPointF(x, y), QPointF(x - a, y - a * 1.32), QPointF(x + a, y - a * 1.32)])
+            QPolygonF(
+                [QPointF(x, y), QPointF(x - a, y - a * 1.32), QPointF(x + a, y - a * 1.32)]
+            )
         )
 
     a = item["action"]
@@ -111,60 +115,9 @@ def paint(p, sz, item, details=True, safety=True):
     # On a 960px client the top edge of a meld can start at y=16.
     strip_scale = min(1.0, min(w * 9 / 16, h) * 0.029 / (27 * factor))
     p.scale(1, strip_scale)
-    # All seven cells keep their positions, even in a status-only frame.
-    # Scale for the client once, never for the current text.
-    gap = 16
-    width = sum(STRIP_SPANS) + gap * (len(STRIP_SPANS) - 1) + 26
-    scale_x = min(1.0, (w / factor - 12) / width)
-    p.scale(scale_x, 1)
-    height = 25
-    x = (w / factor / scale_x - width) * 0.5
-    y = 1
-    p.setPen(QPen(QColor("#87589989"), 1))
-    p.setBrush(QColor(6, 31, 34, 235))
-    p.drawRoundedRect(QRectF(x, y, width, height), 8, 8)
-    x += 13
-    cells = strip_cells(item, details, color)
-    for i, ((words, c, size, bold), span) in enumerate(zip(cells, STRIP_SPANS)):
-        if i:
-            p.setPen(QColor("#55746f"))
-            p.drawLine(QPointF(x - gap / 2, y + 7), QPointF(x - gap / 2, y + height - 7))
-        if words:
-            p.setPen(QColor(c))
-            metrics = font(size, bold)
-            # Keep the actual discard at the end of long action captions.
-            mode = Qt.ElideMiddle if i == 1 and not quiet else Qt.ElideRight
-            line = metrics.elidedText(words, mode, span - 3)
-            p.drawText(QRectF(x, y, span, height), Qt.AlignVCenter | Qt.AlignLeft, line)
-        x += span + gap
+    line = line or strip.layout(item, details, w / factor - 12)
+    strip.draw(p, w / factor, line, current or line[1])
     p.restore()
-
-
-def strip_cells(item, details, color):
-    action = item["action"]
-    quiet = action in ("等待", "状态")
-    strategy = item.get("strategy", "")
-    if strategy and item.get("strategyNote"):
-        strategy += " · " + item["strategyNote"]
-    reason = ""
-    if details:
-        if item.get("previous"):
-            reason = "刚才  " + item["previous"]
-        elif action != "等待" or item.get("shanten") == 0 or item.get("yakuHint"):
-            reason = explanation(item)
-    stats = subtext(item) if details else ""
-    if quiet and item.get("meldCount"):
-        stats = "  ·  ".join(filter(None, (stats, str(item["meldCount"]) + " 组副露")))
-    show_winds = action != "状态" or item.get("round") or item.get("seat")
-    return (
-        (item.get("autoNote", "仅提示 · F8 开启自动打牌"), "#FFD379", 14, True),
-        (caption(item), color, 15 if quiet else 17, True),
-        (strategy, "#a6dfd1", 13, False),
-        (reason, "#fff9eb", 14, False),
-        (stats, "#e4f3e9", 14, False),
-        (dora_label(item), "#ffde87" if item.get("doraNames") else "#ffaf91", 14, False),
-        (winds(item) if show_winds else "", "#a6dfd1", 14, False),
-    )
 
 
 class Markers(QWidget):
@@ -186,25 +139,73 @@ class Markers(QWidget):
         ):
             self.setAttribute(attr, True)
         self.item = None
+        self.line = self.current = None
+        self.motion = QVariantAnimation(self)
+        self.motion.setDuration(strip.MOTION_MS)
+        self.motion.setEasingCurve(QEasingCurve.InOutSine)
+        self.motion.setStartValue(0.0)
+        self.motion.setEndValue(1.0)
+        self.motion.valueChanged.connect(self._move_strip)
+
+    def _move_strip(self, fraction):
+        if self.line is not None:
+            self.current = strip.blend(self.start_widths, self.line[1], fraction)
+            self._update_strip()
+
+    def _update_strip(self):
+        self.update(0, 0, self.width(), int(28 * _scale(self.width(), self.height())) + 2)
+
+    def _layout(self, animate):
+        w, h = self.width(), self.height()
+        line = strip.layout(self.item, self.details, w / _scale(w, h) - 12)
+        previous = self.line
+        self.line = line
+        if not animate or self.current is None:
+            self.motion.stop()
+            self.current = line[1]
+        elif not previous or previous[1] != line[1]:
+            self.motion.stop()
+            self.start_widths = self.current
+            self.motion.start()
+
+    def mode(self, indicator):
+        if self.item:
+            if self.item.get("autoNote") == indicator:
+                return
+            self.item["autoNote"] = indicator
+            self._layout(True)
+            self._update_strip()
 
     def present(self, rect, item, details, safety):
         self.item = item
         self.details = details
         self.safety = safety
-        if not self.isVisible() or self.geometry().getRect() != tuple(rect[1:]):
+        same = self.isVisible() and self.geometry().getRect() == tuple(rect[1:])
+        if not same:
             self.setGeometry(*rect[1:])
+        self._layout(same)
+        if not same:
             self.show()
         self.update()
 
     def clear(self):
-        self.item = None
+        self.motion.stop()
+        self.item = self.line = self.current = None
         if self.isVisible():
             self.hide()
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setCompositionMode(QPainter.CompositionMode_Source)
-        p.fillRect(self.rect(), Qt.transparent)
+        p.fillRect(event.rect(), Qt.transparent)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        paint(p, (self.width(), self.height()), self.item, self.details, self.safety)
+        paint(
+            p,
+            (self.width(), self.height()),
+            self.item,
+            self.details,
+            self.safety,
+            line=self.line,
+            current=self.current,
+        )
         p.end()
