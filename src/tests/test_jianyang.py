@@ -259,6 +259,21 @@ class TestRealJianYang(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         return result
 
+    def test_illegal_exchange_of_red_five_has_a_specific_reason(self):
+        b = replace(
+            sample("34099m678p06s", ("吃", "过"), "5m"),
+            melds=("555z",),
+            concealed_kan=(False,),
+            calls=("555z", "", "", ""),
+            call_groups=(("555z",), (), (), ()),
+            dora="6s",
+        )
+        result = self.run_board(b)
+        self.assertEqual((result["strategy"], result["action"]), ("日麻规则", "过"))
+        self.assertIn("禁止食替", result["strategyNote"])
+        self.assertIn("赤五", result["strategyNote"])
+        self.assertNotIn("followTile", result)
+
     def test_strategy_actions_and_followups(self):
         cases = [
             (sample("234m457p067s113z9m8s"), "打", "3z"),

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from core.contracts import Board, Issue
 from recognition.choices import bright_face
-from recognition.grid import hand_grid, red_glint, reflected_face, side_cells
+from recognition.grid import hand_grid, red_glint, reflected_face, river_grid, side_cells
 from recognition.reader import _modal
 from recognition.table import _dora
 from recognition.tiles import _match, _orient, _check_bamboo
@@ -15,6 +15,30 @@ from test_recognition import FACES, board, tile
 
 
 class TestGrid(unittest.TestCase):
+    def test_third_row_continues_only_after_eighteen_contiguous_discards(self):
+        blank = np.zeros((1000, 1920, 3), np.uint8)
+
+        def position(seat, row, col):
+            if seat in (0, 2):
+                pitch = 57.5 + 1.6 * row if seat == 0 else 50 - 0.95 * row
+                cx = 960 + ((col - 2.5) * pitch - 6 if seat == 0 else (2.5 - col) * pitch)
+                y = 503 + 59 * row if seat == 0 else round(225 - 40.5 * row)
+                return round(cx - pitch * 0.47), y, round(pitch * 0.94), 58 if seat == 0 else 37
+            j = col if seat == 3 else 5 - col
+            y = round(269 + 33 * j / (1 - 0.014 * j))
+            offset = (1 + 0.48 * (y / 1000 - 0.28)) * (198 + 70 * row)
+            cx = 960 + (offset if seat == 1 else -offset)
+            return round(cx - 34), y, 68, round(34 + 0.032 * (y - 269))
+
+        for seat in range(4):
+            prefix = [position(seat, j, k) for j in range(3) for k in range(6)]
+            extra = [position(seat, 2, k) for k in range(6, 10)]
+            self.assertCountEqual(river_grid(blank, prefix + extra, 1000, 0), prefix + extra)
+            for missing in (0, 10, 17, 18):
+                boxes = prefix + extra
+                boxes.pop(missing)
+                self.assertFalse(set(extra).intersection(river_grid(blank, boxes, 1000, 0)))
+
     def test_arm_over_pon_does_not_double_count_faces(self):
         pic = np.zeros((1000, 1920, 3), np.uint8)
         pon = [(1467, 39, 64, 34), (1475, 65, 65, 36), (1497, 92, 54, 46)]

@@ -4,7 +4,7 @@ from dataclasses import replace
 import numpy as np
 from core.contracts import Analysis, Board, Discard, Issue, Layout, Observation, unpack
 from core.pipeline import Pipeline
-from core.validation import normalize_reply, validate_observation
+from core.validation import KuikaeError, check_kuikae, normalize_reply, validate_observation
 from decision.check import SAMPLES
 from presentation.text import caption, view_data, winds
 from recognition.tracking import Timeline, valid_source
@@ -148,6 +148,20 @@ class TestPipeline(unittest.TestCase):
             normalize_reply(
                 replace(board, hand="235567m444p234s1m"), dict(answer, followTile="1m")
             )
+
+    def test_kuikae_is_symmetric_and_does_not_cross_suits(self):
+        for taken, used, blocked, allowed in (
+            ("5m", ("3m", "4m"), ("0m", "5m", "2m"), ("2s", "6m")),
+            ("0p", ("7p", "6p"), ("0p", "5p", "8p"), ("8m", "9p")),
+            ("7s", ("0s", "6s"), ("4s", "7s"), ("8s", "4m")),
+            ("4s", ("3s", "0s"), ("4s",), ("1s", "7s")),
+            ("1z", ("1z", "1z"), ("1z",), ("1p", "4z")),
+        ):
+            for tile in blocked:
+                with self.assertRaisesRegex(KuikaeError, "禁止食替"):
+                    check_kuikae(taken, used, tile)
+            for tile in allowed:
+                check_kuikae(taken, used, tile)
 
     def test_safe_marker_requires_all_threats(self):
         board = replace(self.board, riichi=(False, True, True, False), rivers=("", "1m", "1m", ""))

@@ -289,19 +289,19 @@ def _slot(box, center, scale, top):
     x, y, w, h = box
     u, v = (x + w / 2 - center) / scale, (y - top) / scale
     a, b = w / scale, h / scale
-    if abs(u) < 0.235 and 0.49 < v < 0.71 and 0.042 < a < 0.092 and 0.033 < b < 0.081:
+    if -0.235 < u < 0.46 and 0.49 < v < 0.71 and 0.042 < a < 0.092 and 0.033 < b < 0.081:
         seat = 0
         row = round((v - 0.503) / 0.059)
         pitch = 0.0575 + 0.0016 * row
         col = round((u + 0.006) / pitch + 2.5)
-    elif abs(u) < 0.197 and 0.08 < v < 0.241 and 0.034 < a < 0.073 and 0.022 < b < 0.062:
+    elif -0.46 < u < 0.197 and 0.08 < v < 0.241 and 0.034 < a < 0.073 and 0.022 < b < 0.062:
         seat = 2
         row = round((0.225 - v) / 0.0405)
         pitch = 0.05 - 0.00095 * row
         col = round(-u / pitch + 2.5)
     elif (
         0.171 < abs(u) < 0.45
-        and 0.248 < v < 0.486
+        and (0.248 < v < 0.68 if u < 0 else 0.10 < v < 0.486)
         and 0.039 < a < 0.088
         and (0.019 < b < 0.060 or _side_reach(a, b))
     ):
@@ -311,9 +311,40 @@ def _slot(box, center, scale, top):
         col = round(j if seat == 3 else 5 - j)
     else:
         return None
-    if not 0 <= row <= 3 or not 0 <= col <= 7:
+    if not 0 <= row <= 3 or not 0 <= col <= 11:
+        return None
+    extended = (u >= 0.235, v <= 0.248, u <= -0.197, v >= 0.486)[seat]
+    if extended and (row != 2 or col < 6):
         return None
     return seat, row, col
+
+
+def _river_tail(seat, rows, candidates, scale):
+    """A 19th discard continues the third row, never an isolated new strip."""
+    if not candidates or any(len(row) != 6 for row in rows[:3]):
+        return []
+    horizontal = seat in (0, 2)
+    axis = 0 if horizontal else 1
+    step = 1 if seat in (0, 3) else -1
+    last = max(rows[2], key=lambda b: step * b[axis])
+    line = [last] + sorted(candidates, key=lambda b: step * b[axis])[:6]
+    extra = []
+    for prev, box in zip(line, line[1:]):
+        # Compare adjacent paper edges, allowing for the bevel of the near
+        # tile and a wider riichi declaration. Never jump across a missing tile.
+        first, second = (prev, box) if step == 1 else (box, prev)
+        gap = second[axis] - first[axis] - first[axis + 2]
+        if not -0.012 * scale <= gap <= 0.009 * scale:
+            break
+        if horizontal:
+            if abs(prev[1] - box[1]) > 0.008 * scale:
+                break
+        else:
+            dx = box[0] + box[2] / 2 - prev[0] - prev[2] / 2
+            if abs(dx + 0.16 * abs(box[1] - prev[1])) > 0.013 * scale:
+                break
+        extra.append(box)
+    return extra
 
 
 def river_grid(im, boxes, scale, top):
@@ -335,8 +366,29 @@ def river_grid(im, boxes, scale, top):
     hi = cv2.max(b, cv2.max(g, r))
     paper = ((lo >= 180) & (hi - lo < 42)).astype(np.uint8)
     _, _, regions, _ = cv2.connectedComponentsWithStats(paper, connectivity=4)
+    # Preserve the original borders of single cells. Raise the threshold
+    # locally only when a side pair is joined across a downsampled seam.
+    parts = []
+    if scale < 500:
+        for x, y, w, h, area in regions[1:]:
+            if not (
+                0.061 < w / scale < 0.088
+                and 0.060 <= h / scale < 0.092
+                and area >= 0.35 * w * h
+                and 0.17 < abs(x0 + x + w / 2 - cx) / scale < 0.45
+            ):
+                continue
+            patch = paper[y : y + h, x : x + w] & (lo[y : y + h, x : x + w] >= 185)
+            split = cv2.connectedComponentsWithStats(patch, connectivity=4)[2][1:]
+            pair = sorted(
+                (x + dx, y + dy, a, b, n)
+                for dx, dy, a, b, n in split
+                if a > 0.80 * w and 0.37 * h < b < 0.62 * h and n > 0.30 * a * b
+            )
+            if len(pair) == 2 and abs(pair[0][1] - pair[1][1]) >= 0.40 * h:
+                parts.extend(pair)
     extra = {}
-    for x, y, w, h, area in regions[1:]:
+    for x, y, w, h, area in (*regions[1:], *parts):
         if area < 0.00035 * scale**2 or area < 0.30 * w * h:
             continue
         box = (int(x) + x0, int(y) + y0, int(w), int(h))
@@ -358,4 +410,15 @@ def river_grid(im, boxes, scale, top):
         extra[key] = [box]
     # Retain geometric order within each row. A riichi tile changes the
     # following pitch and two different faces can straddle one column.
-    return [box for faces in (*primary.values(), *extra.values()) for box in faces]
+    rows = [[[] for _ in range(4)] for _ in range(4)]
+    tails = [[] for _ in range(4)]
+    out = []
+    for (seat, row, col), faces in (*primary.items(), *extra.items()):
+        if row == 2 and col >= 6:
+            tails[seat].extend(faces)
+        else:
+            rows[seat][row].extend(faces)
+            out.extend(faces)
+    for seat, candidates in enumerate(tails):
+        out.extend(_river_tail(seat, rows[seat], candidates, scale))
+    return out

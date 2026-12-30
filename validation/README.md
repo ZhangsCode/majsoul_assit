@@ -12,14 +12,17 @@ python -B -E validation\verify.py
 python -B -E validation\verify.py --full
 ```
 
-默认流程检查 [55 张图片的 SHA-256](sha256.json)、全桌头像区域的覆盖、PNG 元数据、参考特征、计分盘、4 张合成牌桌的三种编码，以及两个引擎在原分辨率下的结果。`--full` 还会测试缩放、重绘、遮挡、来牌历史、不同牌面的悬停、多步操作和合成的和牌场景。检查失败会返回非零状态。
+默认流程检查 [58 张图片的 SHA-256](sha256.json)、全桌头像区域的覆盖、PNG 元数据、参考特征、计分盘、4 张合成牌桌的三种编码，以及两个引擎在原分辨率下的结果。`--full` 还会测试缩放、重绘、遮挡、来牌历史、不同牌面的悬停、多步操作和合成的和牌场景。检查失败会返回非零状态。
 
 ## 反光和第三排牌河
 
-[识别测试](../src/tests/test_reach_vision.py)使用以下三个局部样本。进入 `src` 后运行 `python -B -E -m unittest discover -s tests -p test_reach_vision.py` 可复查结果。
+[识别测试](../src/tests/test_reach_vision.py)使用以下局部样本。进入 `src` 后运行 `python -B -E -m unittest discover -s tests -p test_reach_vision.py` 可复查结果。
 
 | 样本 | 核对内容 |
 |---|---|
+| ![上家第十九张發](details/last-left.png) | 从靠近计分盘的一列开始，每列从上往下读。第三列第七张是發。前三排缺一张、末端隔了一格时，均不接续 |
+| ![指针遮住八筒](details/pointer-8p.png) | 左图为当前帧，右图为前帧。只把八筒所在格放回上一项牌河，检查 14 档宽度，另测局部覆盖和换牌 |
+| ![对家赤五万](details/far-red-five.png) | 上图中赤五万反光，下图中反光落在边角。检查 10 档宽度下的碰五万、碰九万和一二三万，并验证计分盘变化时不使用旧帧 |
 | ![对家牌河](details/far-8s.png) | 第二排六索反光，第三排依次是三筒、一筒、八索。15 档宽度下核对全部 15 张牌 |
 | ![下家碰五索](details/right-5s-glint.png) | 左侧为前帧，右侧为当前帧。18 档宽度下检查三张五索，并检查不同局面不会借用旧画面 |
 | ![九万和红五万同步闪光](details/synced-glints.png) | 上排为前帧，下排为当前帧。左侧取自对家牌河，右侧取自下家副露 |

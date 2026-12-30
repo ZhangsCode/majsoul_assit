@@ -64,12 +64,15 @@ def _same_face(now, clear, *, upright=None, corner=False):
         return False
     changed = diff.max(2) > 18
     if corner:
-        if not 0.004 < changed.mean() < 0.045 or not np.any(now[changed].min(1) >= 233):
+        # Round to whole pixels on distant faces (sometimes only 19×13).
+        if not 0.004 * h * w < changed.sum() <= np.ceil(0.045 * h * w):
+            return False
+        if not np.any(now[changed].min(1) >= 233):
             return False
         yy, xx = np.where(changed)
         if not (
-            (yy.max() < 0.42 * h or yy.min() > 0.58 * h)
-            and (xx.max() < 0.42 * w or xx.min() > 0.58 * w)
+            (yy.max() < round(0.42 * h) or yy.min() >= round(0.58 * h))
+            and (xx.max() < round(0.42 * w) or xx.min() >= round(0.58 * w))
         ):
             return False
     elif not 0.014 < changed.mean() < 0.49:
@@ -110,7 +113,9 @@ def exposed_source(current, history, cut, scale, top, *, upright):
         if not _still(current, prior, scale, top, exposed=True):
             break
         old = _region(prior, cut)
-        if _bright(old) > 0.035 * area:
+        # A small reflection entering the old corner is allowed only under
+        # the two independent stripe checks below.
+        if _bright(old) >= 0.045 * area:
             continue
         if _same_face(now, old, upright=upright):
             return prior
@@ -140,13 +145,41 @@ def _pointer(now, prior):
     x, y, a, b = cv2.boundingRect(changed.astype(np.uint8))
     if not (0.18 * w < a < 0.68 * w and 0.14 * h < b < 0.72 * h and x > 0 and x + a < w):
         return False
-    blue, green, red = now[changed].astype(np.int16).T
-    return (
-        np.mean((green > 235) & (red > 105)) > 0.69
-        and np.mean((green - blue > 24) & (green > 220)) > 0.21
+    if np.mean(prior.min(2)[~changed] < 130) <= 0.06:
+        return False
+    blue, green, red = now.astype(np.int16).transpose(2, 0, 1)
+    if (
+        np.mean((green[changed] > 235) & (red[changed] > 105)) > 0.69
+        and np.mean(((green - blue > 24) & (green > 220))[changed]) > 0.21
         and np.mean(diff[~changed] > 6) < 0.018
-        and np.mean(prior.min(2)[~changed] < 130) > 0.06
-    )
+    ):
+        return True
+    # Downsampling blends the white centre into the dark pips. Require
+    # a tapering lime triangle and unchanged ink outside its 1px fringe.
+    lime = (green > 218) & (green - blue > 30) & (green > red) & (red > 100)
+    triangle = (lime & changed)[y : y + b, x : x + a]
+    if b < 5 or not 1.3 < a / b < 2.6:
+        return False
+    base, middle, tip = (band.mean() for band in np.array_split(triangle, 3))
+    if not (base > 0.52 and base > middle > tip and tip < 0.30):
+        return False
+    outside = cv2.dilate(changed.astype(np.uint8), None) == 0
+    return bool(outside.mean() > 0.49 and np.mean(diff[outside] > 6) < 0.004)
+
+
+def _pointer_source(now, clear):
+    """Tiny disconnected white specks occur around the printed circles on 8p."""
+    if not _pointer(now, clear):
+        return False
+    white = cv2.inRange(clear, (237,) * 3, (255,) * 3)
+    if cv2.countNonZero(white) > 0.025 * white.size:
+        return False
+    # A contiguous stripe or a second arrow is not a clean reference.
+    blue, green, red = clear.astype(np.int16).transpose(2, 0, 1)
+    if np.mean((green > 215) & (green - blue > 28) & (green > red)) > 0.008:
+        return False
+    regions = cv2.connectedComponentsWithStats(white, connectivity=8)[2][1:]
+    return not len(regions) or regions[:, cv2.CC_STAT_AREA].max() <= max(3, 0.004 * white.size)
 
 
 def clear_river_marks(im, history, boxes, scale, top):
@@ -167,7 +200,12 @@ def clear_river_marks(im, history, boxes, scale, top):
             # test on the last tile, so crop at the projected ink height first.
             height = min(h, round((0.032 + 0.034 * (v + 0.02 - 0.28)) * scale))
             cell = (x, y, w, height)
-            if _bright(_region(im, cell)) > 0.012 * w * height:
+            face = _region(im, cell)
+            if (
+                _bright(face) > 0.012 * w * height
+                or cv2.countNonZero(cv2.inRange(face, (0, 219, 101), (215, 255, 255)))
+                > 0.025 * w * height
+            ):
                 lit.append(cell)
     if not lit:
         return im
@@ -183,9 +221,7 @@ def clear_river_marks(im, history, boxes, scale, top):
             break
         for box in lit.copy():
             now, clear = _region(im, box), _region(prior, box)
-            if _bright(clear) > 0.009 * box[2] * box[3]:
-                continue
-            if not (_pointer(now, clear) or _same_face(now, clear)):
+            if not (_pointer_source(now, clear) or _same_face(now, clear)):
                 continue
             if output is im:
                 output = im.copy()

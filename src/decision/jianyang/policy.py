@@ -4,7 +4,7 @@ from collections import Counter
 import random
 
 from core.contracts import WINDS, unpack
-from core.validation import normalize_reply
+from core.validation import KuikaeError, normalize_reply
 
 from .model import Ensemble, load_strategy
 from .snapshot import ForecastMemory, Position, classes, face
@@ -154,5 +154,7 @@ class Strategy:
                 return {"waiting": True, "predictions": pos.forecasts}
             normalize_reply(board, advice)  # includes kuikae, button and exact red tile checks
             return {"choice": advice, "predictions": pos.forecasts}
+        except KuikaeError as exc:
+            return {"delegate": str(exc)}
         except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, AssertionError):
             return {"delegate": "模型动作或牌局待核"}

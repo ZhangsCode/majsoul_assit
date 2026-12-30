@@ -12,7 +12,7 @@ from time import monotonic
 
 from core.contracts import Board, SEATS, unpack
 from core.mjai import Incomplete, Replay, replay, tile
-from core.validation import normalize_reply
+from core.validation import KuikaeError, check_kuikae, normalize_reply
 
 CODES = {tile(t): t for t in unpack("0123456789m0123456789p0123456789s1234567z")}
 CALLS = {"chi": "吃", "pon": "碰", "daiminkan": "杠"}
@@ -156,13 +156,7 @@ def _no_swap(last, code):
     # the user), also enforce kuikae on the standalone discard response.
     if last["type"] not in ("chi", "pon"):
         return
-    called = CODES[last["pai"]].replace("0", "5")
-    face = code.replace("0", "5")
-    need(face != called)
-    if last["type"] == "chi" and face[1] == called[1]:
-        mid = sorted(int(CODES[p][0].replace("0", "5")) for p in last["consumed"])
-        ranks = sorted((int(called[0]), int(face[0])))
-        need(not (ranks[1] - ranks[0] == 3 and mid == [ranks[0] + 1, ranks[0] + 2]))
+    check_kuikae(CODES[last["pai"]], [CODES[p] for p in last["consumed"]], code)
 
 
 def translate(bot, board, trace, *, scores=None):
@@ -367,7 +361,7 @@ def predict(bot, board, request):
 def propose(bot, board):
     try:
         return predict(bot, board, plan(board, bot.compare, local=getattr(bot, "local", False)))
-    except (Unavailable, Incomplete) as exc:
+    except (Unavailable, Incomplete, KuikaeError) as exc:
         return {"delegate": str(exc)}
     except Exception:
         return {"delegate": "模型响应待核"}

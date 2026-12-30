@@ -128,6 +128,35 @@ def _far_green(im, cut, shear, readings):
     return None
 
 
+def _side_man(im, cut, seat, shear):
+    """Distinguish 三 from 五 when the side bevel crosses the numeral."""
+    x, y, w, h = cut
+    if not y or h < 11:
+        return None
+    views = [
+        _orient(im, (x, y + start, w, h + end - start), -seat, shear, pad=0.04)
+        for start, end in ((0, 0), (-1, 0), (0, -1), (-1, -1))
+    ]
+    digits = [_man_evidence(v) for v in views]
+    if not all(digits):
+        return None
+    full = [_match(v) for v in views]
+    if all(n == "3m" and q >= 0.88 and gap > 0.11 for n, q, gap in digits):
+        if any(n == "3m" and q >= 0.60 for n, q in full[2:]) and not any(
+            n != "3m" and q > 0.59 for n, q in full
+        ):
+            return "3m", round(min(q for _, q, _ in digits), 3)
+    # On a blurred five the left stroke may fall outside the default crop.
+    # Require the full face on all four views and both wider numerals.
+    if (
+        all(n == "5m" for n, _ in full)
+        and min(q for _, q in full[2:]) >= 0.68
+        and all(n == "5m" and q >= 0.78 and gap >= 0.01 for n, q, gap in digits[1::2])
+    ):
+        return "5m", min(q for _, q in full[2:])
+    return None
+
+
 def _retry_river(im, cut, seat, shear, turns, name, score):
     """Resolve low-resolution border or pointer interference by independent crops."""
     x, y, w, h = cut
@@ -144,6 +173,8 @@ def _retry_river(im, cut, seat, shear, turns, name, score):
     # the seam while five already erases the outer stalks. Sample the
     # intermediate inset too, with the same cross-placement checks.
     insets = (0.032, 0.050, 0.060, 0.090) if seat == 2 else (0.032, 0.060, 0.090)
+    if seat in (1, 3) and h <= 19 and turns == (0,):
+        insets = (0.032, 0.04, 0.05, 0.060, 0.090)
     for shift, end in placements:
         for pad in insets:
             # Inset the other edges independently to keep the outer pips.
@@ -246,13 +277,15 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
         u = (x + w / 2 - center) / scale
         v = (y + h / 2 - top) / scale
         a, b = w / scale, h / scale
-        if abs(u) < 0.232 and 0.50 < v < 0.745 and 0.043 < a < 0.091 and 0.032 < b < 0.083:
+        if -0.232 < u < 0.46 and 0.50 < v < 0.745 and 0.043 < a < 0.091 and 0.032 < b < 0.083:
             seat, n = 0, round((v - 0.532) / 0.059)
             sideways = a > 0.069
             shear = 0.38 * u
             rank = (n, u)
             expected = (0.054 + 0.0035 * n) * (0.78 if sideways else 1)
-        elif abs(u) < 0.196 and 0.085 < v < 0.267 and 0.035 < a < 0.073 and 0.022 < b < 0.062:
+        elif (
+            -0.46 < u < 0.196 and 0.085 < v < 0.267 and 0.035 < a < 0.073 and 0.022 < b < 0.062
+        ):
             seat, n = 2, round((0.245 - v) / 0.041)
             sideways = a > 0.055
             shear = 0.4 * u
@@ -260,7 +293,7 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
             expected = (0.039 - 0.0015 * n) * (0.77 if sideways else 1)
         elif (
             0.17 < abs(u) < 0.45
-            and 0.248 < v < 0.51
+            and (0.248 < v < 0.72 if u < 0 else 0.10 < v < 0.51)
             and 0.039 < a < 0.088
             and 0.019 < b < 0.076
         ):
@@ -292,7 +325,10 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
                 # Prefer the well-centered crop if margins change the reading.
                 name, score = choices[0][0], 0.52
         if not sideways:
-            name, score = _check_man(face, name, score)
+            side = None
+            if seat in (1, 3) and name in ("3m", "5m", "7m") and score < 0.78:
+                side = _side_man(source, cut, seat, shear)
+            name, score = side or _check_man(face, name, score)
             name, score = _check_bamboo(face, name, score)
             if seat == 2 and name == "5m" and score < 0.80:
                 # The inverted 萬 can dominate matching on the second row.

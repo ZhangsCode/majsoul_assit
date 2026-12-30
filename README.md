@@ -12,6 +12,8 @@
 
 > **默认仅提示。按 F8 开启自动打牌，再按 F8 关闭。** 开启后会移动真实鼠标，并在失焦约 3 秒后自动切回雀魂。需要用其他窗口时，先按 F8 关闭。当前主要适配 Windows 上 Steam 版中文四人桌。画面识别和自动操作可能违反平台规则，请仅在允许的环境中使用。
 
+**v0.9.7** 终盘能沿第三排继续读取[上家第 19 张發](validation/details/last-left.png)。短录像复核[箭头遮住的八筒](validation/details/pointer-8p.png)和[对家赤五万的反光](validation/details/far-red-five.png)。跨过明杠后的弃牌动画时，逐巡记录会核对补摸和翻宝顺序，减少 Mortal 后续回退。当模型建议吃进五万再打赤五万时，顶栏会解释「禁止食替，赤五与普通五不能互换」，并显示日麻规则重新评估后的建议。
+
 **v0.9.6** 改进牌河、副露和鸣牌确认。实战中遇到的[两处同步反光](validation/details/synced-glints.png)可以分别查找较清楚的画面。手里有两张相同的五万时，连续两帧选中不同副本来吃同一组牌，也能确认吃牌。红五和普通五仍分开核对。Debug 按所选引擎分别统计独立提交和回退原因。
 
 **v0.9.5** 顶部提示按内容居中伸缩。建议放在左侧色块里，薄荷绿表示舍牌，金色表示操作，浅蓝表示等待或识别状态。宽度在约 190 毫秒内平滑变化，操作建议和牌桌箭头随当前帧更新。
@@ -83,7 +85,7 @@
 | Node.js | 22 及以上。用于规则、Kobalab 牌效和建议复核。JianYangAI 在本地 Python 子进程中推理 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.6 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.6-windows.zip` 核对校验文件中的摘要。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.7 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.7-windows.zip` 核对校验文件中的摘要。
 
 完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 

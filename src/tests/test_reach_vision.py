@@ -43,6 +43,85 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+    def test_late_river_and_pulsing_pointer_at_different_scales(self):
+        from recognition.table import _boxes, _rivers
+
+        current = np.zeros((1009, 1920, 3), np.uint8)
+        current[260:554, 528:798] = fixture("last-left")
+        earlier = current.copy()
+        # Overlay only the measured 8p cell. The tile below it is the new 6s.
+        for image, cell in zip((current, earlier), np.hsplit(fixture("pointer-8p"), 2)):
+            image[305:340, 575:644] = cell[8:43, 8:77]
+        expected = unpack("34z1p7m61z8p275z7m98s8p6s5m8s3m6z")
+        for width in (
+            720,
+            768,
+            800,
+            854,
+            896,
+            920,
+            960,
+            1024,
+            1152,
+            1280,
+            1366,
+            1440,
+            1600,
+            1920,
+        ):
+            ratio = width / 1920
+            now, clear = [
+                cv2.resize(f, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+                for f in (current, earlier)
+            ]
+            issues = []
+            rivers, _, _, boxes = _rivers(
+                now, _boxes(now), 1010.264 * ratio, -1.182 * ratio, issues, history=(clear,)
+            )
+            self.assertEqual(rivers[3], expected, width)
+            self.assertEqual(len(boxes[3]), 19, width)
+            self.assertFalse(issues, width)
+
+        box = (575, 305, 69, 35)
+        for region in (np.s_[310:326, 620:632], np.s_[311:322, 586:598]):
+            wrong = earlier.copy()
+            wrong[region] = 255
+            self.assertIs(clear_river_marks(current, (wrong,), [box], 1010, -1), current)
+
+    def test_far_red_five_with_corner_glint_and_merged_faces(self):
+        from recognition.table import _boxes, _melds
+
+        pictures = []
+        for strip in np.vsplit(fixture("far-red-five"), 2):
+            im = np.zeros((1009, 1920, 3), np.uint8)
+            im[24:89, 415:885] = strip
+            pictures.append(im)
+        for width in (720, 768, 800, 960, 1100, 1280, 1366, 1440, 1600, 1920):
+            ratio = width / 1920
+            now, old = [
+                cv2.resize(f, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+                for f in pictures
+            ]
+            issues = []
+            calls = _melds(
+                now,
+                _boxes(now),
+                1010.264 * ratio,
+                -1.182 * ratio,
+                [(1, 1, 1, 1)],
+                issues,
+                opponent_ankan=[],
+                history=(old,),
+            )
+            self.assertEqual(calls[2], [unpack(g) for g in ("550m", "999m", "123m")], width)
+            self.assertFalse(issues, width)
+
+        now, old = pictures
+        old[355:388, 943:986] = 255
+        issues = []
+        _melds(now, _boxes(now), 1010, -1, [(1, 1, 1, 1)], issues, history=(old,))
+        self.assertIn(Issue("meld", 2), issues)
+
     def test_incomplete_deal_is_distinct_from_hand_and_meld_uncertainty(self):
         from unittest.mock import patch
         from desktop.debug import issue
@@ -381,6 +460,44 @@ class TestDeclaration(unittest.TestCase):
         mem.clear()
         mem.observe(frame(("", "6s", "", ""), seat="N", remaining=69), 1)
         self.assertIsNone(mem.observe(after, 3).events[-2].dora_after_draw)
+
+    def test_reveal_after_open_kan_survives_the_next_draw_only_with_evidence(self):
+        mem = RoundMemory()
+        source = frame(("", "", "2p", ""), seat="W", remaining=69)
+        kan = frame(seat="W", remaining=68, **groups(1, "2222p"))
+        after = replace(kan, remaining=67, rivers=("", "5z", "", ""), dora="4z7p")
+        self.assertEqual((kan.wall_gap, after.wall_gap), (1, 1))
+        mem.observe(source, 1)
+        mem.observe(kan, 2)
+        self.assertIsNone(mem.observe(replace(after, warnings=(Issue("meld", 1),)), 2.1))
+        log = mem.observe(after, 3)
+        self.assertEqual(log.events[-2].tiles, "2222p")
+        self.assertTrue(log.events[-2].dora_after_draw)
+        self.assertEqual(log.events[-1].tiles, "5z")
+        mem.clear()
+        mem.observe(source, 1)
+        left = frame(seat="W", remaining=68, **groups(3, "2222p"))
+        mem.observe(left, 2)
+        next_draw = replace(
+            left, remaining=67, rivers=("", "", "", "5z"), dora="4z7p", hand=left.hand + "3s"
+        )
+        log = mem.observe(next_draw, 3, separated=True)
+        self.assertEqual([e.kind for e in log.events[-3:]], ["call", "discard", "draw"])
+        self.assertTrue(log.events[-3].dora_after_draw)
+        for changed in (
+            replace(after, rivers=("", "", "5z", "")),
+            replace(after, rivers=("", "5z", "1s", ""), remaining=66),
+        ):
+            mem.clear()
+            mem.observe(source, 1)
+            mem.observe(kan, 2)
+            log = mem.observe(changed, 3)
+            self.assertFalse(any(e.dora_after_draw for e in log.events))
+        mem.clear()
+        mem.observe(source, 1)
+        mem.observe(replace(kan, remaining=69), 2)
+        log = mem.observe(after, 3)
+        self.assertFalse(any(e.dora_after_draw for e in log.events))
 
     def test_inverted_three_before_it_was_called(self):
         raw = fixture("riichi-8m")

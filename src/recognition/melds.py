@@ -207,9 +207,8 @@ def _melds(
     alternatives = {}
     own_right = max(b[0] + b[2] for b in hand_boxes)
     own_upper = []
-    # Close up-sampled edges can merge the two horizontal faces into one
-    # component. Split once and let the matching-pair check below decide.
-    # Skip a merged duplicate if both original components already exist.
+    # At small scales a bevel can connect faces across several open sets.
+    # Split only if each part has a plausible measured width and spacing.
     fragments = []
     for x, y, w, h in boxes:
         v = (y + h / 2 - top) / scale
@@ -217,7 +216,7 @@ def _melds(
         if (
             -0.61 < u < 0.18
             and 0.016 < v < 0.09
-            and 0.086 <= w / scale < 0.334
+            and 0.086 <= w / scale < 0.78
             and 0.032 < h / scale < 0.053
         ):
             # At low resolution a single bevel can link several consecutive
@@ -234,7 +233,7 @@ def _melds(
                     and area > 0.32 * a * b
                 )
                 if (
-                    2 <= len(parts) <= 7
+                    2 <= len(parts) <= 16
                     and parts[0][0] < 0.008 * scale
                     and parts[-1][0] + parts[-1][2] > w - 0.008 * scale
                     and all(
@@ -309,8 +308,10 @@ def _melds(
             continue
         cut = (x, y, w, min(h, round(expected * scale)))
         source = im
-        if seat in (1, 3):
-            source = exposed_source(im, history, cut, scale, top, upright=sideways)
+        if seat:
+            source = exposed_source(
+                im, history, cut, scale, top, upright=(seat == 2) != sideways
+            )
         face = _orient(source, cut, -seat, shear, pad=0.055 if seat == 2 else 0.065)
         if np.mean((face.min(axis=2) > 145) & (np.ptp(face, axis=2) < 55)) < 0.32:
             continue
@@ -357,7 +358,9 @@ def _melds(
                     [(name, score)]
                     + [
                         _match(
-                            _orient(im, (x, y - 1, w, cut[3] + 1), -seat, shear=shear, pad=p),
+                            _orient(
+                                source, (x, y - 1, w, cut[3] + 1), -seat, shear=shear, pad=p
+                            ),
                             turns,
                         )
                         for p in (0.026, 0.045)
@@ -365,7 +368,7 @@ def _melds(
                     key=lambda t: t[1],
                 )
         if seat == 2 and not sideways:
-            name, score = _far_numeral(im, cut, shear, name, score)
+            name, score = _far_numeral(source, cut, shear, name, score)
         if seat and name.endswith("m") and name != "0m" and score < 0.82:
             variants = [face]
             if score < 0.65 and y > 0:

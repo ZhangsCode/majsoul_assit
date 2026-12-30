@@ -224,6 +224,8 @@ class TestMortal(unittest.TestCase):
 
     def test_call_discard_checks_kuikae_after_new_capture(self):
         b = incoming("123567m444p2347s")
+        denied = propose(Fake(CHI, discard("1m", actor=1)), b)
+        self.assertIn("禁止食替", denied["delegate"])
         b = replace(
             b,
             hand="1567m444p2347s",
@@ -238,7 +240,7 @@ class TestMortal(unittest.TestCase):
                 events=b.history.events + (RoundEvent(2, "call", 0, "234m", 3, "4m"),),
             ),
         )
-        self.assertIn("delegate", propose(Fake(discard("1m", actor=1)), b))
+        self.assertEqual(propose(Fake(discard("1m", actor=1)), b), denied)
         self.assertEqual(propose(Fake(discard("7s", actor=1)), b)["choice"]["tile"], "7s")
 
     @unittest.skipUnless(installed(), "Optional third-party Mortal files not installed")

@@ -177,15 +177,32 @@ def _mark_indicator(old, b, events):
     if _concealed(b, kan.seat, kan.tiles):
         return
     # We observed the replacement draw with the old indicators, then the
-    # extra indicator and first discard together. An intervening animation
-    # may have hidden a river cell. Require the same wall and exposed sets.
+    # extra indicator and first discard together. By the next clear frame
+    # the following player may already have drawn one tile. Require the
+    # precise wall delta, the same exposed sets and only the kan owner's
+    # discard. Do not assume a reveal order without a pre-reveal draw.
     tail = events[idx + 1 :]
     if (
+        kan.seat == 3
+        and tail
+        and tail[-1].kind == "draw"
+        and tail[-1].seat == 0
+        and old.size == 13
+        and b.size == 14
+        and b.wall_gap == 1
+    ):
+        # Our own next draw, unlike the other players', is explicit.
+        tail = tail[:-1]
+    if (
         old.wall_gap == 1
-        and b.wall_gap == 0
-        and old.remaining == b.remaining
+        and b.wall_gap in (0, 1)
+        and old.remaining - b.remaining == b.wall_gap
+        and unpack(b.dora)[:-1] == unpack(old.dora)
         and old.call_groups == b.call_groups
+        and old.calls == b.calls
         and old.melds == b.melds
+        and old.opponent_ankan == b.opponent_ankan
+        and old.concealed_kan == b.concealed_kan
         and tail
         and tail[-1].kind == "discard"
         and tail[-1].seat == kan.seat

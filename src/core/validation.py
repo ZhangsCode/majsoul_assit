@@ -21,6 +21,26 @@ COUNTS = {
 CALLS = {"吃", "碰", "杠"}
 
 
+class KuikaeError(ValueError):
+    """A legal call followed by a forbidden tile exchange."""
+
+
+def check_kuikae(called, consumed, discard):
+    """Check a validated chi/pon, including a separate post-call prediction."""
+    face, taken = _base(discard), _base(called)
+    if face == taken:
+        if called != discard:
+            raise KuikaeError("禁止食替，赤五与普通五不能互换")
+        raise KuikaeError("禁止食替，鸣牌后不能立即打同种牌")
+    if face[1] == taken[1] and face[1] != "z":
+        low, high = sorted((int(face[0]), int(taken[0])))
+        if high - low == 3 and sorted(_base(t) for t in consumed) == [
+            str(low + 1) + face[1],
+            str(low + 2) + face[1],
+        ]:
+            raise KuikaeError("禁止食替，吃牌后不能换打顺子另一端")
+
+
 def require(condition):
     if not condition:
         raise ValueError("接口数据不符合约定")
@@ -179,23 +199,18 @@ def nine_terminals(board: Board) -> bool:
 def _call(board, action, indices, hand, reply):
     last = board.last
     require(last is not None and last.seat in (1, 2, 3))
-    group = [_base(hand[i]) for i in indices] + [_base(last.tile)]
-    forbidden = {group[-1]}
+    consumed = [hand[i] for i in indices]
+    group = [_base(t) for t in consumed] + [_base(last.tile)]
     if action == "吃":
         require(last.seat == 3 and len({t[1] for t in group}) == 1 and group[0][1] != "z")
         start, mid, end = sorted(int(t[0]) for t in group)
         require(start + 2 == mid + 1 == end)
-        called = int(group[-1][0])
-        if called == start:
-            forbidden.add(str(end + 1) + group[0][1])
-        if called == end:
-            forbidden.add(str(start - 1) + group[0][1])
     else:
         require(len(set(group)) == 1)
     if action in ("吃", "碰"):
         follow = reply.get("followTile")
         require(follow in [t for i, t in enumerate(hand) if i not in indices])
-        require(_base(follow) not in forbidden)
+        check_kuikae(last.tile, consumed, follow)
     else:
         require("followTile" not in reply)
 
