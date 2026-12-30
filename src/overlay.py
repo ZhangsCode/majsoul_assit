@@ -180,7 +180,9 @@ def run():
         stats = QTimer(panel)
         stats.timeout.connect(
             lambda: panel.debug_note.setText(
-                debug.summary() if debug.enabled else "关闭时不写入调试样本"
+                debug.summary(session.pipeline.engine.config.key)
+                if debug.enabled
+                else "关闭时不写入调试样本"
             )
         )
         stats.start(1000)

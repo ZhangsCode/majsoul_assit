@@ -6,9 +6,33 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from core.contracts import unpack
+from core.contracts import SEATS, unpack
 from core.wire import board_from_state
-from desktop.debug import HOME, MORTAL, OWN_FILE
+from desktop.debug import HOME, ORIGINS, OWN_FILE
+
+LOCAL = ("rules", "kobalab", "jianyang", "mortal")
+
+
+def engines(rows):
+    return list(dict.fromkeys(r["engine"] for r in rows if r.get("engine")))
+
+
+def regions(frame):
+    """List each observed problem area just once per linked decision."""
+    names = {
+        "river": "牌河",
+        "meld": "副露",
+        "hand": "手牌",
+        "dora": "宝牌指示牌",
+        "count": "可见张数",
+        "redKan": "红五杠",
+    }
+    out = []
+    for issue in (frame.get("state") or {}).get("warnings", ()):
+        seat, kind = issue.get("seat"), issue["kind"]
+        prefix = SEATS[seat] if type(seat) is int and 0 <= seat < 4 else ""
+        out.append(prefix + names.get(kind, kind))
+    return list(dict.fromkeys(out))
 
 
 def load(home=HOME, run=None):
@@ -36,7 +60,7 @@ def load(home=HOME, run=None):
     return prefix, rows
 
 
-def report(rows):
+def report(rows, engine="mortal"):
     total, reasons, issues, hands = Counter(), Counter(), Counter(), {}
     identity = key = None
     hand_id = 0
@@ -45,6 +69,8 @@ def report(rows):
         b, r = row.get("state"), row.get("reply", {})
         if kind == "start":
             identity = key = None
+        if row.get("engine") and row["engine"] != engine:
+            continue
         if (
             b
             and b.get("round")
@@ -65,30 +91,36 @@ def report(rows):
             issues[(kind, row["reason"])] += 1
         if kind in ("chain", "retry"):
             total[kind] += 1
-        if kind != "click" or row.get("engine") != "mortal":
+        if kind != "click" or row.get("engine") != engine:
             continue
-        name = "mortal" if r.get("strategy") == MORTAL else "other"
+        name = engine if engine in ORIGINS and r.get("strategy") == ORIGINS[engine] else "other"
         total[name] += 1
         if name == "mortal" and "切法分歧" in r.get("strategyNote", ""):
             total["robust"] += 1
         if name == "mortal" and "抽样" in r.get("strategyNote", ""):
             total["sampled"] += 1
         hands.setdefault(key or "未知局", Counter())[name] += 1
-        if name != "mortal":
+        if name != engine:
             prefix = "中途丢失起手 · " if row.get("lost_opening") else ""
             reasons[prefix + (r.get("strategyNote") or r.get("strategy") or "来源不明")] += 1
     return total, reasons, issues, hands
 
 
-def rate(c):
-    n = c["mortal"] + c["other"]
-    return f"{c['mortal']}/{n} ({c['mortal']/n:.1%})" if n else "暂无自动提交"
+def rate(c, engine="mortal"):
+    n = c[engine] + c["other"]
+    if engine not in ORIGINS:
+        return f"提交 {n}（自定义引擎未标定策略名）"
+    return f"{c[engine]}/{n} ({c[engine]/n:.1%})" if n else "暂无自动提交"
 
 
-def response_windows(rows):
+def response_windows(rows, engine="mortal"):
     """Group observations, never infer unobserved menus or game acceptance."""
     pending = []
-    submissions = {r.get("frame") for r in rows if r["kind"] == "click"}
+    submissions = {
+        r.get("frame")
+        for r in rows
+        if r["kind"] == "click" and r.get("engine", engine) == engine
+    }
 
     def finish(ended):
         status = "closed" if ended else "open"
@@ -102,7 +134,7 @@ def response_windows(rows):
         if (
             row["kind"] in ("start", "stop")
             or "automatic" in row
-            and (not row["automatic"] or row.get("engine") != "mortal")
+            and (not row["automatic"] or row.get("engine") != engine)
         ):
             if pending:
                 yield finish(False)
@@ -129,7 +161,7 @@ def response_windows(rows):
         yield finish(False)
 
 
-def discard_readbacks(rows):
+def discard_readbacks(rows, engine=None):
     """Compare each submitted discard with the next clear river or journal.
 
     The elapsed time includes capture and analysis delays. The game can
@@ -138,6 +170,8 @@ def discard_readbacks(rows):
     frames = {r["id"]: r for r in rows}
     fields = ("round", "seat", "handNumber", "honba")
     for index, receipt in enumerate(rows):
+        if engine is not None and receipt.get("engine") != engine:
+            continue
         if receipt["kind"] not in ("click", "chain") or receipt.get("label") != "舍牌":
             continue
         target = receipt.get("reply", {}).get("tile")
@@ -199,13 +233,22 @@ def image_status(row, home):
 
 
 def display(rows, home=HOME):
-    counts, reasons, issues, hands = report(rows)
-    print("选择本地 Mortal 时的独立自动提交  " + rate(counts))
-    print("其中使用 Mortal 多分支评分决策", counts["robust"])
-    print("其中使用切法抽样的提交", counts["sampled"], "（可与评分决策重叠）")
+    selected = engines(rows)
+    if not selected:
+        print("尚无带引擎标识的牌桌记录。")
+    for engine in selected:
+        _display(rows, home, engine)
+
+
+def _display(rows, home, engine):
+    counts, reasons, issues, hands = report(rows, engine)
+    print(f"\n{ORIGINS.get(engine, engine)}  独立自动提交  " + rate(counts, engine))
+    if engine == "mortal":
+        print("其中使用 Mortal 多分支评分决策", counts["robust"])
+        print("其中使用切法抽样的提交", counts["sampled"], "（可与评分决策重叠）")
     print("单独执行的组合、立直选牌或鸣后舍牌", counts["chain"])
     print("已复核倒计时的同位置补点", counts["retry"])
-    checks = list(discard_readbacks(rows))
+    checks = list(discard_readbacks(rows, engine))
     if checks:
         same = sum(bool(tile and tile == seen) for _, tile, seen, _, _ in checks)
         late = sum(delay is not None and delay >= 8 for *_, delay in checks)
@@ -221,22 +264,24 @@ def display(rows, home=HOME):
                 print(f"  #{number} 预期 {target}{elapsed} · #{proof} 读到 {seen}")
         print("回读只核对牌河或逐巡的新牌，不能排除客户端超时自动出牌。")
     for row in rows:
-        if row["kind"] == "stalled":
+        if row["kind"] == "stalled" and row.get("engine") == engine:
             print(
                 f"  操作待核 #{row['receipt']} · {row['duration']:.1f} 秒后牌面未变 · 复查 #{row['id']} · {image_status(row,home)}"
             )
     for name, group in hands.items():
-        if group["mortal"] + group["other"]:
-            print(" ", name, "有起手" if group["opening"] else "未见起手", rate(group))
+        if group[engine] + group["other"]:
+            print(" ", name, "有起手" if group["opening"] else "未见起手", rate(group, engine))
     for why, n in reasons.most_common():
-        print("  实际回退", n, why)
-    if counts["other"]:
+        if engine in ORIGINS:
+            print("  其他策略提交", n, why)
+    if counts["other"] and engine in ORIGINS:
         by_id = {row["id"]: row for row in rows}
+        areas = Counter()
         for row in rows:
             if (
                 row["kind"] == "click"
-                and row.get("engine") == "mortal"
-                and row.get("reply", {}).get("strategy") != MORTAL
+                and row.get("engine") == engine
+                and row.get("reply", {}).get("strategy") != ORIGINS[engine]
             ):
                 source = by_id.get(row.get("frame"))
                 info = (
@@ -244,8 +289,14 @@ def display(rows, home=HOME):
                     if source
                     else "原帧未保留"
                 )
-                print(f"  回退 #{row['id']} {row['time'][11:19]} {row['label']} · {info}")
-    windows = list(response_windows(rows))
+                parts = regions(source or {})
+                areas.update(parts)
+                why = row.get("reply", {}).get("strategyNote", "")
+                detail = " · ".join(filter(None, (why, "、".join(parts))))
+                print(f"  #{row['id']} {row['time'][11:19]} {row['label']} · {info} · {detail}")
+        for area, n in areas.most_common():
+            print(f"  其中涉及{area}待核 {n} 次")
+    windows = list(response_windows(rows, engine))
     if windows:
         n = Counter(w[0] for w in windows)
         print(
@@ -255,12 +306,13 @@ def display(rows, home=HOME):
             if status != "submitted":
                 reason = "未见提交" if status == "closed" else "待核"
                 print(
-                    f"  {reason} #{first['id']}~#{last['id']} {'/'.join(first['verified'])} {first.get('reason', '')}"
+                    f"  {reason} #{first['id']}~#{last['id']} {'/'.join(first['verified'])} "
+                    f"{last.get('reason', '')} {last.get('control', '')}"
                 )
     print("以下为去重后的异常记录。等待、动画与漏读不等于已提交的决策。")
     for (kind, reason), n in issues.most_common(10):
         print(f"  {n:4}  {kind:9} {reason}")
-    for row in rows[-100:]:
+    for row in [r for r in rows if r.get("engine") == engine][-100:]:
         if row["kind"] in ("unread", "unclear", "fallback", "history") and row.get("image"):
             print(
                 f"  #{row['id']} {row['time'][11:19]} {row['reason']}  {image_status(row, home)}"
@@ -295,6 +347,27 @@ def reread(row, home=HOME):
         reader.close()
 
 
+def _forecast_context(rows, pos, after=-1):
+    """JianYangAI updates opponent forecasts on waiting frames as well as clicks."""
+    target = rows[pos]["state"]
+    keys = ("round", "handNumber", "honba", "seat")
+    prior = []
+    for i in range(pos - 1, after, -1):
+        row = rows[i]
+        if row["kind"] in ("start", "stop") or row.get("engine") != "jianyang":
+            break
+        b = row.get("state")
+        if not b or not row.get("reply", {}).get("ok"):
+            continue
+        if any(b.get(k) is not None and b.get(k) != target.get(k) for k in keys):
+            break
+        if b.get("remaining") is not None and target.get("remaining") is not None:
+            if b["remaining"] < target["remaining"]:
+                break
+        prior.append(b)
+    return reversed(prior)
+
+
 def inspect_case(rows, index):
     from decision.engine import JsonEngine, load_config
 
@@ -317,27 +390,36 @@ def inspect_case(rows, index):
         )
     # Keep old board and new visual result separate. A screenshot cannot stand
     # in for a full journal, and the two observations may no longer agree.
-    if row.get("state"):
+    selected = row.get("engine")
+    if selected not in LOCAL:
+        print("仅复查画面。云端和自定义引擎不执行重算。")
+    elif row.get("state"):
         board = board_from_state(row["state"])
         if board.size == 14 or board.actions:
-            engine = JsonEngine(load_config("mortal"))
+            engine = JsonEngine(load_config(selected))
             try:
-                print("原始牌局按当前本地模型重算", engine.decide(board))
+                engine.prepare()
+                if selected == "jianyang":
+                    for earlier in _forecast_context(rows, rows.index(row)):
+                        engine.decide(board_from_state(earlier))
+                print("原始牌局按本地引擎重算", ORIGINS[selected], engine.decide(board))
             finally:
                 engine.close()
 
 
-def compare(rows, decide):
+def compare(rows, decide, engine="mortal", reset=None):
     """Replay exact saved states, never infer missing events or change original results."""
-    by_id = {r["id"]: r for r in rows}
+    positions = {r["id"]: i for i, r in enumerate(rows)}
+    previous = -1
     counts, issues = Counter(), []
     keys = ("action", "tile", "indices", "followTile")
     for row in rows:
-        if row["kind"] != "click" or row.get("engine") != "mortal":
+        if row["kind"] != "click" or row.get("engine") != engine:
             continue
         old = row.get("reply", {})
-        frame = by_id.get(row.get("frame"), {})
-        actual = old.get("strategy") == MORTAL
+        pos = positions.get(row.get("frame"))
+        frame = rows[pos] if pos is not None else {}
+        actual = old.get("strategy") == ORIGINS[engine]
         counts["total"] += 1
         counts["original"] += int(actual)
         if not frame.get("state"):
@@ -345,6 +427,17 @@ def compare(rows, decide):
             counts["missing"] += 1
             continue
         try:
+            if engine == "jianyang":
+                # Replay each retained state at most once, without reusing
+                # forecasts across a worker change or a recording boundary.
+                if reset and previous >= 0 and any(
+                    r["kind"] in ("start", "stop") or r.get("engine") != engine
+                    for r in rows[previous + 1 : pos]
+                ):
+                    reset()
+                for earlier in _forecast_context(rows, pos, previous):
+                    decide(board_from_state(earlier))
+                previous = pos
             reply = decide(board_from_state(frame["state"]))
         except (ValueError, KeyError, TimeoutError, RuntimeError, OSError) as exc:
             counts["error"] += 1
@@ -353,7 +446,7 @@ def compare(rows, decide):
         if (
             not reply.get("ok")
             or reply.get("action") in (None, "等待")
-            or reply.get("strategy") != MORTAL
+            or reply.get("strategy") != ORIGINS[engine]
         ):
             counts["lost" if actual else "remaining"] += 1
             issues.append(
@@ -375,18 +468,34 @@ def compare(rows, decide):
 
 
 def compare_session(rows):
+    print("仅重算保存的牌局状态，无法恢复旧图中的漏读，不会修改实战数据。")
+    selected = engines([r for r in rows if r["kind"] == "click"])
+    if not selected:
+        print("暂无独立自动提交。")
+    for key in selected:
+        if key not in LOCAL:
+            print("跳过云端或自定义引擎", key)
+            continue
+        try:
+            _compare_engine(rows, key)
+        except (OSError, ValueError, KeyError, TimeoutError, RuntimeError) as exc:
+            print(ORIGINS[key], "未能启动本地重算", str(exc))
+
+
+def _compare_engine(rows, key):
     from decision.engine import JsonEngine, load_config
 
-    engine = JsonEngine(load_config("mortal"))
+    engine = JsonEngine(load_config(key))
     try:
         engine.prepare()
-        c, issues = compare(rows, engine.decide)
+        c, issues = compare(rows, engine.decide, key, reset=engine.close)
     finally:
         engine.close()
-    print("仅重算保存的牌局状态，无法恢复旧图中的漏读，不会修改实战数据。")
     print(
-        f"独立提交 {c['total']}  实战 Mortal {c['original']}  重算 Mortal {c['replay']}（抽样 {c['sampled']}，评分决策 {c['robust']}）"
+        f"{ORIGINS[key]}  独立提交 {c['total']}  实战采用 {c['original']}  重算采用 {c['replay']}"
     )
+    if key == "mortal":
+        print(f"抽样 {c['sampled']}，评分决策 {c['robust']}")
     print(
         f"原回退现可用 {c['recovered']}  仍回退 {c['remaining']}  新回退 {c['lost']}  模型建议变化 {c['changed']}  无法复查 {c['missing']+c['error']}"
     )
@@ -398,9 +507,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", help="指定 run-年月日-时分秒微秒，默认最近一次")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--case", type=int, help="复查记录编号，按保存的牌局调用本地 Mortal")
+    mode.add_argument("--case", type=int, help="复查记录编号，按原来选择的内置本地引擎重算")
     mode.add_argument(
-        "--compare", action="store_true", help="批量重算本次运行的本地 Mortal 提交与回退"
+        "--compare", action="store_true", help="按原引擎批量重算，跳过云端及自定义引擎"
     )
     args = parser.parse_args()
     try:

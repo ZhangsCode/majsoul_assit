@@ -164,6 +164,17 @@ def _nested(small, big):
     return a <= x + w / 2 < a + c and b <= y + h / 2 < b + d
 
 
+def _same_side_face(a, b):
+    """Two masks of one face share the top edge, even if one loses the bevel."""
+    x, y, w, h = a
+    X, Y, W, H = b
+    return (
+        min(w, W) >= 0.68 * max(w, W)
+        and abs(x + w / 2 - X - W / 2) < 0.25 * min(w, W)
+        and abs(y - Y) < 0.35 * min(h, H)
+    )
+
+
 def side_cells(im, boxes, scale, top):
     """Split merged melds at the darker seams, including sideways kakan pairs."""
     center = im.shape[1] / 2
@@ -191,7 +202,9 @@ def side_cells(im, boxes, scale, top):
                 continue
             possible.append((x, y, w, h))
         for old in boxes:
-            if not x0 < old[0] < x1 or old[2] < 0.04 * scale:
+            # A moving arm can surround an entire meld without touching it.
+            # Even two stacked faces plus the lane's skew fit in this width.
+            if not x0 < old[0] < x1 or not 0.04 * scale <= old[2] <= 0.24 * scale:
                 continue
             contained = [p for p in possible if _nested(p, old)]
             if len(contained) < 2:
@@ -208,7 +221,12 @@ def side_cells(im, boxes, scale, top):
             added.extend(contained)
     if not replaced:
         return boxes
-    return [b for b in boxes if b not in replaced] + sorted(set(added))
+    kept = [b for b in boxes if b not in replaced]
+    # A bounding rectangle can enclose other connected components. Never
+    # count their brighter interiors again, or collapse adjacent kan faces.
+    return kept + [
+        p for p in sorted(set(added)) if not any(_same_side_face(p, b) for b in kept)
+    ]
 
 
 def blue_paper(im):

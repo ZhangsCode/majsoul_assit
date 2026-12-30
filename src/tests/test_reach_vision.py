@@ -43,6 +43,131 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+    def test_incomplete_deal_is_distinct_from_hand_and_meld_uncertainty(self):
+        from unittest.mock import patch
+        from desktop.debug import issue
+        from core.contracts import Analysis
+
+        reader = TableReader()
+        self.addCleanup(reader.close)
+        raw = fixture("riichi-8m")
+        d = recognize_frame(raw)
+        for n in (4, 8, 12):
+            data = dict(
+                d,
+                hand="123456789m123p" if n == 12 else "12345678m" if n == 8 else "1234m",
+                boxes=[(271 + i * 88, 866, 85, 135) for i in range(n)],
+                scores=[0.91] * n,
+                enabled=(True,) * n,
+                melds=[],
+                concealedKan=[],
+                remaining=69,
+                calls=[""] * 4,
+                rivers=[""] * 4,
+                warnings=[Issue("hand", 0)],
+            )
+            for changes, status in (
+                ({}, "等待发牌"),
+                (dict(remaining=58), "手牌待确认"),
+                (dict(rivers=["3p", "", "", ""]), "手牌待确认"),
+                (dict(warnings=[Issue("meld", 0)]), "副露待确认"),
+            ):
+                with patch(
+                    "recognition.reader.recognize_frame", return_value=dict(data, **changes)
+                ):
+                    obs = reader.read(raw, 1)
+                self.assertEqual(obs.status, status)
+                self.assertFalse(obs.layout.marks)
+                kind, _ = issue(Analysis(obs, {"ok": False}), "jianyang")
+                self.assertEqual(kind, "" if status == "等待发牌" else "unread")
+
+    def test_simultaneous_glints_on_inverted_nine_and_red_five(self):
+        from recognition.clip import exposed_source
+        from recognition.tiles import _match, _orient
+
+        frames = []
+        for patch in np.vsplit(fixture("synced-glints"), 2):
+            pic = np.zeros((1009, 1920, 3), np.uint8)
+            pic[177:240, 1045:1125] = patch[:, :80]
+            pic[141:204, 1480:1580] = patch[:, 80:]
+            frames.append(pic)
+        old, now = frames
+        snapshot = now.copy()
+        for cut, seat, shear, name in (
+            ((1059, 185, 48, 38), 2, 0.049, "9m"),
+            ((1502, 156, 69, 29), 1, 0.308, "0m"),
+        ):
+            source = exposed_source(now, (old,), cut, 1010, -1, upright=seat == 2)
+            self.assertIs(source, old)
+            self.assertEqual(_match(_orient(source, cut, -seat, shear, 0.06))[0], name)
+        self.assertTrue(np.array_equal(now, snapshot))
+
+    def test_side_pon_with_opposite_glint_directions(self):
+        raw = fixture("riichi-8m")
+        raw[:835] = 0
+        pair = []
+        for patch in np.hsplit(fixture("right-5s-glint"), 2):
+            raw[32:146, 1462:1568] = patch
+            pair.append(raw.copy())
+        widths = (
+            1920,
+            1760,
+            1680,
+            1664,
+            1600,
+            1536,
+            1440,
+            1366,
+            1280,
+            1200,
+            1152,
+            1080,
+            1024,
+            960,
+            900,
+            854,
+            800,
+            720,
+        )
+        for w in widths:
+            with self.subTest(width=w):
+                old, now = [
+                    cv2.resize(pic, (w, round(w * 1009 / 1920)), interpolation=cv2.INTER_AREA)
+                    for pic in pair
+                ]
+                d = recognize_frame(now, history=(old,))
+                self.assertEqual(d["callGroups"][1], ["555s"])
+                self.assertEqual(len(d["meld_boxes"][1]), 3)
+                self.assertNotIn(Issue("meld", 1), d["warnings"])
+                isolated = recognize_frame(now)
+                if isolated["calls"][1] != "555s":
+                    self.assertIn(Issue("meld", 1), isolated["warnings"])
+
+        old, now = pair
+        for rect in (np.s_[345:411, 918:995], np.s_[39:96, 22:65], np.s_[46:127, 1474:1550]):
+            changed = old.copy()
+            changed[rect] = 208
+            d = recognize_frame(now, history=(changed, old))
+            self.assertIn(Issue("meld", 1), d["warnings"])
+
+    def test_far_third_row_with_glint_in_the_second_row(self):
+        from test_recognition import tile
+
+        raw = fixture("riichi-8m")
+        raw[:835] = 0
+        indicator = tile("5s")
+        indicator[16:36, 60:78] = 222
+        raw[44:116, 27:76] = cv2.resize(indicator[15:127, 2:78], (49, 72))
+        raw[138:270, 798:1122] = fixture("far-8s")
+        widths = (1920, 1680, 1600, 1536, 1440, 1366, 1280, 1200, 1152, 1080, 1024, 960, 900, 800, 720)
+        for w in widths:
+            with self.subTest(width=w):
+                d = recognize_frame(
+                    cv2.resize(raw, (w, round(w * 1009 / 1920)), interpolation=cv2.INTER_AREA)
+                )
+                self.assertEqual(d["rivers"][2], "1s1m5z9m9p6z6p7z6s6p1s4z31p8s")
+                self.assertFalse(any(i.kind == "river" for i in d["warnings"]))
+
     def test_red_five_kan_followed_by_a_pon_at_fourteen_widths(self):
         raw = fixture("riichi-8m")
         raw[:835] = 0  # keep a hand anchor, remove unrelated rivers
@@ -410,7 +535,19 @@ class TestDeclaration(unittest.TestCase):
             patched[y : y + 52, 100:268] = 0
             rejected = recognize_frame(patched)
             self.assertFalse(rejected["opponentAnkan"])
+            self.assertEqual(rejected["calls"][3], "")
             self.assertTrue(any(w.kind == "meld" and w.seat == 3 for w in rejected["warnings"]))
+
+    def test_partial_pon_is_not_a_kan_or_four_visible_tiles(self):
+        raw = fixture("riichi-8m")
+        raw[:835] = 0
+        raw[32:146, 1462:1568] = np.hsplit(fixture("right-5s-glint"), 2)[0]
+        self.assertEqual(recognize_frame(raw)["calls"][1], "555s")
+        raw[99:146, 1462:1568] = 0
+        d = recognize_frame(raw)
+        self.assertEqual(d["calls"][1], "")
+        self.assertEqual(d["opponentAnkan"], [])
+        self.assertEqual(d["warnings"].count(Issue("meld", 1)), 1)
 
     def test_opponent_kan_requires_observed_caps_in_both_reader_and_replay(self):
         mem = RoundMemory()

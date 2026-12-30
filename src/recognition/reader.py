@@ -158,10 +158,16 @@ class TableReader:
         marks = {}
         last = None
         status = ""
-        if size not in (13, 14) or any(
-            w.kind == "meld" and w.seat == 0 for w in data["warnings"]
-        ):
+        if any(w.kind == "meld" and w.seat == 0 for w in data["warnings"]):
             status = "副露待确认"
+        elif size not in (13, 14):
+            dealing = (
+                size in (4, 8, 12)
+                and data.get("remaining") == 69
+                and not any(data["calls"])
+                and not any(data["rivers"])
+            )
+            status = "等待发牌" if dealing else "手牌待确认"
         elif (
             not boxes
             or len(hand) != len(boxes)

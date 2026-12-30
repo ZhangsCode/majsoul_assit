@@ -216,7 +216,8 @@ class Panel(QWidget):
         )
         self.debug_note = label("关闭时不写入调试样本", "history")
         self.debug_note.setToolTip(
-            "Mortal 本地提交数 / 选择本地 Mortal 时的自动决策提交数。待读按变化记录。"
+            "当前引擎实际决策次数 / 选用它时的独立自动提交总数。"
+            "组合和后续出牌不重复计数。待读为本次记录中各引擎的去重异常帧数。"
         )
         diagnostics.addWidget(self.debug)
         diagnostics.addStretch()

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from core.contracts import Board, Issue
 from recognition.choices import bright_face
-from recognition.grid import hand_grid, red_glint, reflected_face
+from recognition.grid import hand_grid, red_glint, reflected_face, side_cells
 from recognition.reader import _modal
 from recognition.table import _dora
 from recognition.tiles import _match, _orient, _check_bamboo
@@ -15,6 +15,26 @@ from test_recognition import FACES, board, tile
 
 
 class TestGrid(unittest.TestCase):
+    def test_arm_over_pon_does_not_double_count_faces(self):
+        pic = np.zeros((1000, 1920, 3), np.uint8)
+        pon = [(1467, 39, 64, 34), (1475, 65, 65, 36), (1497, 92, 54, 46)]
+        for x, y, w, h in pon:
+            pic[y + 1 : y + h - 11, x + 2 : x + w] = 221
+        merged = (1481, 41, 181, 155)
+        for arm in ((1481, 41, 439, 402), merged):
+            result = side_cells(pic, pon + [arm], 1000, 0)
+            self.assertEqual([b for b in result if b != arm], pon)
+        self.assertEqual(len(side_cells(pic, [merged], 1000, 0)), 3)
+
+    def test_one_row_may_have_two_real_kakan_faces(self):
+        pic = np.zeros((1000, 1920, 3), np.uint8)
+        pair = [(1450, 91, 48, 34), (1502, 91, 48, 34)]
+        for x, y, w, h in pair:
+            pic[y : y + h, x : x + w] = 220
+        merged = (1449, 90, 103, 47)
+        self.assertEqual(side_cells(pic, [merged], 1000, 0), pair)
+        self.assertEqual(side_cells(pic, [pair[0], merged], 1000, 0), pair)
+
     def test_missing_candidate_still_needs_a_face(self):
         pic = board(["2p", "3p", "4p", "5z", "7s", "8s"])
         boxes = [(271 + 88 * i, 896, 85, 128) for i in range(6)]

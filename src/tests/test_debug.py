@@ -1,7 +1,9 @@
 """No live windows or Windows input. Replay foreground observations and receipts."""
 
 from collections import Counter
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -12,9 +14,12 @@ from desktop.debug import Recorder, issue, masked, MORTAL
 from desktop.session import Session
 from tools.debug_report import (
     compare,
+    compare_session,
+    display,
     discard_readbacks,
     load,
     report,
+    regions,
     response_windows,
     image_status,
 )
@@ -36,6 +41,94 @@ def sample(b=None, origin=MORTAL):
 
 
 class TestDebug(unittest.TestCase):
+    def test_jianyang_forecasts_use_observed_waits_once_and_stop_at_engine_change(self):
+        rows = []
+        seen = []
+
+        def append(n, kind="frame", engine="jianyang"):
+            if kind == "click":
+                rows.append(
+                    dict(id=n, kind=kind, engine=engine, frame=n - 1, reply=sample().reply)
+                )
+            else:
+                state = replace(draw(), remaining=70 - n).to_wire()
+                rows.append(
+                    dict(
+                        id=n,
+                        kind=kind,
+                        engine=engine,
+                        state=state,
+                        reply=dict(ok=kind == "frame", action="等待"),
+                    )
+                )
+
+        for n in range(1, 13):
+            if n in (3, 6, 12):
+                append(n, "click")
+            elif n == 4:
+                append(n, "unread")
+            else:
+                append(n, engine="rules" if n == 8 else "jianyang")
+
+        def decide(b):
+            seen.append(b.remaining)
+            return sample(b, "JianYangAI").reply
+
+        counts, _ = compare(rows, decide, "jianyang", reset=lambda: seen.append("reset"))
+        self.assertEqual(counts["total"], 3)
+        self.assertEqual(seen, [69, 68, 65, "reset", 61, 60, 59])
+
+    def test_switched_engine_rates_follow_real_submissions(self):
+        from core.contracts import Issue
+
+        r = Recorder(self.home)
+        r.enable(True)
+        for key, origin in (
+            ("mortal", MORTAL),
+            ("jianyang", "JianYangAI"),
+            ("jianyang", "日麻规则"),
+            ("rules", "日麻规则"),
+        ):
+            board = draw()
+            if key == "jianyang" and origin == "日麻规则":
+                board = replace(board, warnings=(Issue("meld", 1), Issue("river", 2, (14,))))
+            a = sample(board, origin)
+            r.record(key, a, 1, self.frame, automatic=True, control="复核舍牌")
+            r.clicked("舍牌", a)
+        self.assertIn("日麻规则 1/1", r.summary())
+        self.assertIn("JianYangAI 1/2", r.summary("jianyang"))
+        self.assertIn("Mortal 1/1", r.summary("mortal"))
+        r.close()
+        rows = load(self.home)[1]
+        self.assertEqual(report(rows, "mortal")[0], Counter(mortal=1))
+        self.assertEqual(report(rows, "jianyang")[0], Counter(jianyang=1, other=1, fallback=1))
+        self.assertEqual(report(rows, "rules")[0], Counter(rules=1))
+        self.assertEqual(len(list(discard_readbacks(rows, "jianyang"))), 2)
+        frame = next(row for row in rows if row["kind"] == "fallback")
+        self.assertEqual(frame["control"], "复核舍牌")
+        self.assertEqual(regions(frame), ["下家副露", "对家牌河"])
+        counts, _ = compare(rows, lambda b: sample(b, "JianYangAI").reply, "jianyang")
+        self.assertEqual((counts["total"], counts["original"], counts["replay"]), (2, 1, 2))
+        with redirect_stdout(StringIO()) as output:
+            display(rows, self.home)
+        self.assertIn("JianYangAI  独立自动提交  1/2", output.getvalue())
+        self.assertIn("涉及下家副露待核 1 次", output.getvalue())
+
+    def test_prompt_cannot_cross_engines_or_trigger_online_replay(self):
+        from unittest.mock import patch
+
+        state = dict(remaining=52, actions=["吃", "过"])
+        one = dict(
+            id=1, kind="frame", automatic=True, state=state, verified=["吃"], engine="jianyang"
+        )
+        two = dict(one, id=2, engine="mortal")
+        rows = [one, two, dict(id=3, kind="click", engine="mortal", frame=2)]
+        self.assertEqual([w[0] for w in response_windows(rows, "jianyang")], ["open"])
+        self.assertEqual([w[0] for w in response_windows(rows)], ["submitted"])
+        with patch("decision.engine.JsonEngine") as backend, redirect_stdout(StringIO()):
+            compare_session([dict(rows[-1], engine=key) for key in ("akagi", "custom")])
+            backend.assert_not_called()
+
     def test_unread_flash_is_not_acknowledgement_and_locked_meld_is_recorded(self):
         from core.contracts import Issue
 

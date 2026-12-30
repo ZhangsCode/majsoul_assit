@@ -14,6 +14,14 @@ HOME = Path(__file__).resolve().parents[2] / "local" / "debug"
 LIMIT = 256 * 1024**2
 OWN_FILE = re.compile(r"^run-\d{8}-\d{12}-\d{4}(?:\.jsonl|-\d{6}(?:-before)?\.png)$")
 MORTAL = "Mortal 本地"
+# Compare against the reply's actual strategy, never just the dropdown label.
+ORIGINS = {
+    "rules": "日麻规则",
+    "kobalab": "Kobalab 牌效",
+    "jianyang": "JianYangAI",
+    "mortal": MORTAL,
+    "akagi": "Akagi 云端",
+}
 
 
 def masked(image):
@@ -98,6 +106,8 @@ def issue(result, engine):
     b = obs.board
     if obs.modal or obs.settlement or obs.layout.choices:
         return "", ""
+    if obs.status == "等待发牌":
+        return "", obs.status
     if b and b.riichi[0] and not b.actions and not obs.status:
         # The client discards automatically, but an unread opponent meld
         # can still break the replay needed at our next winning prompt.
@@ -126,6 +136,7 @@ class Recorder:
         self.seq = self.dropped = self.errors = self.skipped = 0
         self.enabled = False
         self.counts = Counter()
+        self.by_engine = Counter()
         self.engine = None
 
     def enable(self, on):
@@ -134,11 +145,13 @@ class Recorder:
         self.watch = self.sample_stamp = None
         self.identity = None
         self.seen_opening = False
-        self.last = self.last_shot = self.engine = None
+        self.last = self.last_shot = None
         self.last_table = self.last_image = -100
         self.last_warning = None
         if on:
+            self.engine = None
             self.counts.clear()
+            self.by_engine.clear()
             try:
                 version = (
                     (Path(__file__).resolve().parents[1] / "VERSION").read_text("ascii").strip()
@@ -190,17 +203,28 @@ class Recorder:
             self._add("unread", reason=reason, engine=self.engine)
 
     def record(
-        self, engine, result, stamp, frame, before=None, *, continuation=False, automatic=False
+        self,
+        engine,
+        result,
+        stamp,
+        frame,
+        before=None,
+        *,
+        continuation=False,
+        automatic=False,
+        control="",
     ):
         if not self.enabled:
             return
         try:
             self.last_fault = None
-            self._observe(engine, result, stamp, frame, before, continuation, automatic)
+            self._observe(
+                engine, result, stamp, frame, before, continuation, automatic, control
+            )
         except Exception:
             self.errors += 1
 
-    def _observe(self, engine, result, stamp, frame, before, continuation, automatic):
+    def _observe(self, engine, result, stamp, frame, before, continuation, automatic, control):
         self.engine = engine
         self.sample_stamp = stamp
         obs, r = result.observation, result.reply
@@ -281,6 +305,7 @@ class Recorder:
             r.get("tile"),
             r.get("strategyNote"),
             obs.layout.verified,
+            control if automatic and b and b.actions else "",
         )
         if key == self.last:
             return
@@ -335,6 +360,7 @@ class Recorder:
             engine=engine,
             reason=reason,
             automatic=automatic,
+            control=control if automatic else "",
             continuation=continuation,
             state=b.to_wire() if b else None,
             reply=r,
@@ -377,10 +403,12 @@ class Recorder:
         # A combination menu or a planned follow-up is execution of the same decision.
         chained = result.continuation or result.selection is not None
         origin = r.get("strategy")
-        if not chained and self.engine == "mortal":
+        if not chained and self.engine:
             self.counts["submitted"] += 1
-            if origin == MORTAL:
-                self.counts["mortal"] += 1
+            self.by_engine[self.engine] += 1
+            if self.engine in ORIGINS and origin == ORIGINS[self.engine]:
+                self.counts[self.engine] += 1
+            if self.engine == "mortal" and origin == MORTAL:
                 if "切法分歧" in r.get("strategyNote", ""):
                     self.counts["robust"] += 1
                 if "抽样" in r.get("strategyNote", ""):
@@ -403,12 +431,16 @@ class Recorder:
         if receipt and board and self.sample_stamp is not None and label != "组合":
             self.watch = (self.sample_stamp, receipt, self._signature(board))
 
-    def summary(self):
+    def summary(self, engine=None):
         c = self.counts
-        n, m = c["submitted"], c["mortal"]
+        engine = engine or self.engine
+        n, m = self.by_engine[engine], c[engine]
+        label = ORIGINS.get(engine, engine or "本次").split()[0]
         rate = f"{m}/{n} · {100*m/n:.1f}%" if n else "暂无提交"
+        if engine not in ORIGINS:
+            rate = f"提交 {n}"
         bad = f" · 异常 {self.errors+self.dropped}" if self.errors + self.dropped else ""
-        return f"Mortal {rate}  ·  待读 {c['unread']+c['unclear']}{bad}"
+        return f"{label} {rate}  ·  待读 {c['unread']+c['unclear']}{bad}"
 
     def close(self):
         if self.enabled:

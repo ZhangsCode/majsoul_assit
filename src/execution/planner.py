@@ -111,6 +111,9 @@ class Step:
     def key(self):
         m = self.move
         b = m.before
+        # The client asks for a combination, not which of two identical
+        # copies to consume. Retain red fives and physical discard indices.
+        call = self.kind == "button" and m.action in ("吃", "碰", "杠")
         return (
             self.kind,
             self.confirm,
@@ -119,7 +122,7 @@ class Step:
             self.label,
             self.index,
             m.action,
-            m.indices,
+            m.used if call else m.indices,
             m.tile,
             m.follow,
             b.hand,

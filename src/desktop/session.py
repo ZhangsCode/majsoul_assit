@@ -393,6 +393,7 @@ class Session(QObject):
                 *source,
                 continuation=result.continuation,
                 automatic=bool(self.player and self.player.active),
+                control=getattr(getattr(self.player, "planner", None), "note", ""),
             )
         self.view.present(rect, result)
 

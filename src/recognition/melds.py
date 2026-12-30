@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 from core.contracts import Issue
 
+from .clip import exposed_source
 from .grid import side_cells, side_lane
 from .tiles import _check_man, _man_evidence, _match, _normal, _orient
 
@@ -197,7 +198,8 @@ def _melds(
     concealed=None,
     *,
     face_boxes=None,
-    opponent_ankan=None
+    opponent_ankan=None,
+    history=(),
 ):
     boxes = side_cells(im, boxes, scale, top)
     center = im.shape[1] / 2
@@ -306,7 +308,10 @@ def _melds(
         else:
             continue
         cut = (x, y, w, min(h, round(expected * scale)))
-        face = _orient(im, cut, -seat, shear, pad=0.055 if seat == 2 else 0.065)
+        source = im
+        if seat in (1, 3):
+            source = exposed_source(im, history, cut, scale, top, upright=sideways)
+        face = _orient(source, cut, -seat, shear, pad=0.055 if seat == 2 else 0.065)
         if np.mean((face.min(axis=2) > 145) & (np.ptp(face, axis=2) < 55)) < 0.32:
             continue
         turns = (1, 3) if sideways else (0,)
@@ -328,7 +333,7 @@ def _melds(
                 + [
                     _match(
                         _orient(
-                            im,
+                            source,
                             (x, y, w, max(1, min(h, cut[3] + adjust))),
                             -seat,
                             shear=shear * tilt,
@@ -365,7 +370,7 @@ def _melds(
             variants = [face]
             if score < 0.65 and y > 0:
                 variants.extend(
-                    _orient(im, (x, y - 1, w, cut[3]), -seat, shear * t, pad=p)
+                    _orient(source, (x, y - 1, w, cut[3]), -seat, shear * t, pad=p)
                     for t, p in ((0.85, 0.09), (1.12, 0.06))
                 )
             for test in variants:
@@ -375,6 +380,10 @@ def _melds(
                     )
                     if digit != name and confidence >= 0.84:
                         alternatives.setdefault(tuple(box), set()).add(digit)
+        # In a synchronized sweep all three fives can lose their red
+        # centres at once. Agreement of three weak fours is insufficient.
+        if seat in (1, 3) and score < 0.65 and np.mean(face.min(2) > 236) > 0.065:
+            score = min(score, 0.48)
         candidates[seat].append((axis, name, score, box))
     for x, y, w, h in own_upper:
         for axis, name, score, (x0, y0, w0, h0) in candidates[0]:
@@ -455,13 +464,8 @@ def _melds(
                 and min(r[2] for r in rows) < 0.42
             ):
                 tiles = [n if s > 0.58 else reliable[0] for _, n, s in rows]
-        # A concealed kan exposes only two central faces. Avoid guessing when
-        # they differ, or when a cropped pon is plausible.
-        if seat and len(rows) == 2 and _normal(tiles[0]) == _normal(tiles[1]):
-            tiles.extend([_normal(tiles[0])] * 2)
-            warnings.append(Issue("meld", seat))
-        elif not seat and len(rows) == 2 and _normal(tiles[0]) == _normal(tiles[1]):
-            warnings.append(Issue("meld", 0))
+        # Confirmed concealed kans already have four entries. Leave a bare
+        # pair ungrouped: the third tile of a pon may be under a moving arm.
         groups = _partition(tiles)
         if not groups and seat and len(rows) >= 3 and len(rows) == len(tiles):
             # Consider a single, independently confirmed numeral correction.

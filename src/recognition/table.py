@@ -6,7 +6,7 @@ import numpy as np
 from core.contracts import Issue, bonus_faces
 
 from .choices import bright_face, read_choices
-from .clip import clear_glints, clear_river_marks
+from .clip import clear_glints, clear_river_marks, exposed_source
 from .grid import fit_hand_cells, hand_grid, red_glint, reflected_face, river_grid, river_tints
 from .melds import _melds, _far_numeral as _check_inverted_man
 from .tiles import (
@@ -98,6 +98,36 @@ def _dora(im, boxes, scale, top, warnings):
     return [x[0] for x in values]
 
 
+def _far_green(im, cut, shear, readings):
+    """Separate green stalks from a dark seam on a small inverted discard."""
+    x, y, w, h = cut
+    matches = []
+    for end in (-1, 0):
+        face = _orient(im, (x, y - 1, w, h + 1 + end), -2, shear, pad=0.032)
+        b, g, r = face.astype(np.int16).transpose(2, 0, 1)
+        green = (g - r > 13) & (g - b > 4)
+        # Red centres distinguish 5/7/9 from geometrically similar faces.
+        if (
+            np.mean(r - g > 26) > 0.005
+            or min(q.mean() for q in np.array_split(green, 4)) < 0.09
+        ):
+            return None
+        ink = np.where(green[:, :, None], face, 220).astype(np.uint8)
+        code, score = _match(ink, resolution=(18, 15))
+        if score < 0.74 or code not in ("2s", "3s", "4s", "6s", "8s"):
+            return None
+        matches.append((code, score))
+    code, score = min(matches, key=lambda r: r[1])
+    # Both masks and at least two ordinary full-face placements must agree.
+    if (
+        all(label == code for label, _ in matches)
+        and sum(n == code and q >= 0.55 for n, q in readings) >= 2
+        and not any(n != code and q >= 0.54 for n, q in readings)
+    ):
+        return code, score
+    return None
+
+
 def _retry_river(im, cut, seat, shear, turns, name, score):
     """Resolve low-resolution border or pointer interference by independent crops."""
     x, y, w, h = cut
@@ -110,8 +140,12 @@ def _retry_river(im, cut, seat, shear, turns, name, score):
         edge = max(2, round(0.065 * h))
         placements.extend(((0, -edge), (-1, -edge)))
     readings = []
+    # At the far edge, three pixels on the normalized face can include
+    # the seam while five already erases the outer stalks. Sample the
+    # intermediate inset too, with the same cross-placement checks.
+    insets = (0.032, 0.050, 0.060, 0.090) if seat == 2 else (0.032, 0.060, 0.090)
     for shift, end in placements:
-        for pad in (0.032, 0.060, 0.090):
+        for pad in insets:
             # Inset the other edges independently to keep the outer pips.
             face = _orient(im, (x, y + shift, w, h + end - shift), -seat, shear, pad=pad)
             readings.append(_match(face, turns))
@@ -135,6 +169,8 @@ def _retry_river(im, cut, seat, shear, turns, name, score):
         and (name[0] != "0" or name == best)
     ):
         return best, quality
+    if seat == 2 and turns == (0,) and h <= 26 and not name.startswith("0"):
+        return _far_green(im, cut, shear, supports) or (name, score)
     return name, score
 
 
@@ -241,13 +277,14 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
             continue
         # Ignore the bevel below the tile, especially on the last row.
         h = min(h, round(expected * scale))
-        face = _orient(im, (x, y, w, h), -seat, shear, pad=0.04)
+        cut = (x, y, w, h)
+        upright = (seat in (0, 2)) != sideways
+        source = exposed_source(im, history, cut, scale, top, upright=upright)
+        face = _orient(source, cut, -seat, shear, pad=0.04)
         name, score = _match(face, (1, 3) if sideways else (0,))
         if score < 0.76:
             choices = [(name, score)] + [
-                _match(
-                    _orient(im, (x, y, w, h), -seat, shear, pad=p), (1, 3) if sideways else (0,)
-                )
+                _match(_orient(source, cut, -seat, shear, pad=p), (1, 3) if sideways else (0,))
                 for p in (0.026, 0.075)
             ]
             name, score = max(choices, key=lambda t: t[1])
@@ -260,7 +297,7 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
             if seat == 2 and name == "5m" and score < 0.80:
                 # The inverted 萬 can dominate matching on the second row.
                 # Confirm the black numeral on multiple independent crops.
-                digit, quality = _check_inverted_man(im, (x, y, w, h), shear, name, score)
+                digit, quality = _check_inverted_man(source, cut, shear, name, score)
                 if digit == "3m" and quality >= 0.86:
                     name, score = digit, quality
             if seat == 2 and y > 0 and name in ("1m", "2m", "3m") and score < 0.72:
@@ -268,7 +305,7 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
                 # Require the same isolated digit across three crop placements.
                 digits = [
                     _check_man(
-                        _orient(im, (x, y + j, w, h - j), -seat, shear, 0.06),
+                        _orient(source, (x, y + j, w, h - j), -seat, shear, 0.06),
                         name,
                         score,
                         corroborated=True,
@@ -282,10 +319,10 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
                 ):
                     name, score = min(digits, key=lambda pair: pair[1])
                 elif h <= 21 and name in ("2m", "3m"):
-                    name, score = _small_far_man(im, (x, y, w, h), shear) or (name, score)
+                    name, score = _small_far_man(source, cut, shear) or (name, score)
         if seat and score < 0.54:
             name, score = _retry_river(
-                im, (x, y, w, h), seat, shear, (1, 3) if sideways else (0,), name, score
+                source, cut, seat, shear, (1, 3) if sideways else (0,), name, score
             )
         if score < 0.65 and h <= 19:
             # A bevel at the very edge of a downscaled white dragon can
@@ -296,7 +333,7 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
         if not sideways and score < 0.80 and not name.startswith("0"):
             reflected = lit_bonus(face, bonus, river=True)
             if reflected is None and seat == 2 and name.endswith("m"):
-                reflected = _far_numeral(im, (x, y, w, h), shear, bonus)
+                reflected = _far_numeral(source, cut, shear, bonus)
             name, score = reflected or (name, score)
         buckets[seat].append((rank, name, score, sideways, box))
     rivers, riichi = [], []
@@ -384,6 +421,7 @@ def recognize_frame(im, *, history=()):
         concealed,
         face_boxes=meld_boxes,
         opponent_ankan=hidden,
+        history=history,
     )
     calls = [sum(g, []) for g in groups]
     size = len(hand) + 3 * len(groups[0])

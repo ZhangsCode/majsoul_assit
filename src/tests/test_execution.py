@@ -82,6 +82,34 @@ class TestExecution(unittest.TestCase):
         for _ in range(3):
             self.assertIsNone(self.frame(r), r)
 
+    def test_call_agrees_on_faces_even_when_engines_choose_other_copies(self):
+        b = position("234557789m8p", ("吃", "过"), Discard(3, "6m"), ("2222z",))
+        first = read(b, "吃", [4, 6], None, followTile="8p", strategy="JianYangAI")
+        second = read(
+            replace(b, warnings=(Issue("meld", 2),)),
+            "吃",
+            [3, 5],
+            None,
+            followTile="8p",
+            strategy="日麻规则",
+        )
+        self.assertIsNone(self.frame(first))
+        step = self.frame(second)
+        self.assertIsNotNone(step, self.p.note)
+        self.assertEqual(step.move.used, ("5m", "7m"))
+        self.assertEqual(step.move.indices, (3, 5))
+        self.assertEqual(step.move.strategy, "日麻规则")
+
+    def test_chi_cannot_swap_red_five_or_followup_or_run(self):
+        b = position("234057789m8p", ("吃", "过"), Discard(3, "6m"), ("2222z",))
+        for indices, follow in (([3, 6], "8p"), ([4, 6], "9m"), ([5, 7], "8p")):
+            self.p.reset()
+            self.assertIsNone(self.frame(read(b, "吃", [4, 6], None, followTile="8p")))
+            self.assertIsNone(self.frame(read(b, "吃", indices, None, followTile=follow)))
+        b = position("234559m234p4s222z2s")
+        self.assertIsNone(self.frame(read(b, "打", [3], "5m")))
+        self.assertIsNone(self.frame(read(b, "打", [4], "5m")))
+
     def test_confirmation_never_bridges_different_hands_of_match(self):
         for change in (dict(hand_number=2), dict(honba=1)):
             self.p.reset()

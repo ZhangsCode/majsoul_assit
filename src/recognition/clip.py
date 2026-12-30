@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 
-def _still(current, prior, scale, top):
+def _still(current, prior, scale, top, *, exposed=False):
     # Work on the small, stable parts of the table only. Ignore the assistant's
     # banner, player animations and clock. A boundary cuts off all older frames.
     width = current.shape[1]
@@ -20,11 +20,16 @@ def _still(current, prior, scale, top):
         ):
             return False
     step = max(1, round(scale / 300))
+    # The turn light and the pointer can pulse while a public tile stays
+    # fixed. A separate per-face test is still required at the current slot.
+    scoreboard = (
+        (-0.048, 0.048, 0.344, 0.424, 0.003) if exposed else (-0.12, 0.12, 0.288, 0.492, 0.003)
+    )
     for left, right, y0, y1, limit in (
-        (-0.12, 0.12, 0.288, 0.492, 0.003),  # scoreboard
-        (-0.56, 0.47, 0.56, 0.75, 0.007),  # response and selection panels
+        scoreboard,
+        (-0.56, 0.47, 0.56, 0.75, 0.012 if exposed else 0.007),  # response and selection panels
         (-0.69, 0.60, 0.866, 0.98, 0.048),  # hand
-        (-0.44, 0.44, 0.10, 0.738, 0.013),  # rivers and turn marker
+        (-0.44, 0.44, 0.10, 0.738, 0.020 if exposed else 0.013),  # rivers and turn marker
     ):
         x = slice(
             max(0, round(width / 2 + left * scale)), round(width / 2 + right * scale), step
@@ -49,7 +54,7 @@ def _bright(image):
     return cv2.countNonZero(cv2.inRange(image, (237, 237, 237), (255, 255, 255)))
 
 
-def _same_face(now, clear):
+def _same_face(now, clear, *, upright=None, corner=False):
     """Only a narrow, additive, diagonal band may differ within this tile."""
     h, w = now.shape[:2]
     if _bright(clear) > 0.009 * h * w:
@@ -58,11 +63,23 @@ def _same_face(now, clear):
     if np.mean(cv2.subtract(clear, now).max(2) > 17) > 0.004:
         return False
     changed = diff.max(2) > 18
-    if not 0.014 < changed.mean() < 0.49:
+    if corner:
+        if not 0.004 < changed.mean() < 0.045 or not np.any(now[changed].min(1) >= 233):
+            return False
+        yy, xx = np.where(changed)
+        if not (
+            (yy.max() < 0.42 * h or yy.min() > 0.58 * h)
+            and (xx.max() < 0.42 * w or xx.min() > 0.58 * w)
+        ):
+            return False
+    elif not 0.014 < changed.mean() < 0.49:
         return False
-    yy, xx = np.where(changed)
+    else:
+        yy, xx = np.where(changed)
     # Opposite tiles use a descending stripe, sideways tiles an ascending one.
-    slope = 0.72 if h > 0.63 * w else -1.45
+    if upright is None:
+        upright = h > 0.63 * w
+    slope = 0.72 if upright else -1.45
     along = xx / w + slope * yy / h
     lo, hi = np.percentile(along, (0.5, 99.5))
     if hi - lo > (0.67 if slope > 0 else 0.97):
@@ -77,6 +94,37 @@ def _same_face(now, clear):
     visible = now[changed] < 247
     spread = np.where(visible, delta, 0).max(1) - np.where(visible, delta, 255).min(1)
     return bool(np.mean(spread > 26) < 0.14)
+
+
+def exposed_source(current, history, cut, scale, top, *, upright):
+    """Use a real lower-glare frame for this face only, never for its location."""
+    if not history:
+        return current
+    now = _region(current, cut)
+    area = cut[2] * cut[3]
+    if _bright(now) < 0.04 * area:
+        return current
+    for prior in history:
+        if prior.shape != current.shape or prior.dtype != current.dtype:
+            break
+        if not _still(current, prior, scale, top, exposed=True):
+            break
+        old = _region(prior, cut)
+        if _bright(old) > 0.035 * area:
+            continue
+        if _same_face(now, old, upright=upright):
+            return prior
+        # A glint may just be entering one corner in the earlier frame.
+        # Verify both changes against the shared ink. Never match a composite.
+        lower = cv2.min(now, old)
+        if _same_face(now, lower, upright=upright) and _same_face(
+            old, lower, upright=upright, corner=True
+        ):
+            return prior
+        # A different face at the same slot invalidates anything older.
+        if np.mean(cv2.absdiff(now, old).max(2) > 18) > 0.045:
+            break
+    return current
 
 
 def _pointer(now, prior):
