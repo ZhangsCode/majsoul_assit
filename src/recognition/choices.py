@@ -2,10 +2,47 @@
 
 from statistics import median
 
+import cv2
 import numpy as np
 from core.contracts import Choice
 
 from .tiles import _match, _orient, paper_visible
+
+
+def countdown(frame):
+    """Look for a pale main digit and the slanted gold plus in the time bank.
+
+    This is a screen landmark, not an overtime token or a button.
+    """
+    height, width = frame.shape[:2]
+    s = min(height, width * 9 / 16)
+    if s < 320:
+        return False
+    cx, cy = round(width / 2 + 0.595 * s), round(height / 2 + 0.275 * s)
+    dx, dy = round(0.023 * s), round(0.030 * s)
+    crop = frame[cy - dy : cy + dy, cx - dx : cx + dx]
+    b, g, r = cv2.split(crop.astype(np.int16))
+    gold = (r > 194) & (g > 112) & (r - g > 10) & (g - b > 45)
+    if not 0.09 < gold.mean() < 0.31:
+        return False
+    x, y, w, h = cv2.boundingRect(gold.astype(np.uint8))
+    if not (0.023 * s < w < 0.040 * s and 0.032 * s < h < 0.051 * s):
+        return False
+    cross = gold[y : y + h, x : x + w].astype(np.float32)
+    ink = cv2.resize(cross, (10, 10), interpolation=cv2.INTER_AREA)
+    if not (
+        ink[4:6].mean() > 0.69
+        and ink[:4, 5:7].mean() > 0.58
+        and ink[6:, 3:5].mean() > 0.58
+        and ink[:4, :3].mean() < 0.09
+        and ink[6:, 7:].mean() < 0.09
+    ):
+        return False
+    digit = frame[
+        cy - round(0.062 * s) : cy + dy, cx - round(0.101 * s) : cx - round(0.028 * s)
+    ]
+    paper = (digit.min(axis=2) > 158) & (np.ptp(digit, axis=2) < 42)
+    return bool(0.13 < paper.mean() < 0.59)
 
 
 def bright_face(frame, box):
@@ -48,7 +85,7 @@ def read_choices(im, boxes, hand, scale):
     options.sort()
     if not options:
         return (), False
-    # A pale countdown 5 can look like a single face at the far right.
+    # A pale countdown digit can look like a single face at the far right.
     # Never remove part of a possible row, even if it is partly obscured.
     if len(options) == 1:
         x, y, w, h = options[0]
@@ -58,15 +95,25 @@ def read_choices(im, boxes, hand, scale):
         ):
             patch = im[y : y + h, x : x + w]
             rim = max(2, round(w * 0.08))
-            # An upright card retains bright paper on both edges. A glyph
-            # has exposed blue felt on both sides, including the lower edge.
+            # A 2 or 3 can span the bottom edge above the yellow 切宝 badge.
+            # Require both exposed sides and independent evidence of the
+            # adjacent time bank before exempting that specific digit.
             blue, green, red = np.moveaxis(patch.astype(np.int16), -1, 0)
             felt = (blue > red + 32) & (green > red + 10) & (red < 98)
             if (
                 felt[:, :rim].mean() > 0.36
                 and felt[:, -rim:].mean() > 0.36
-                and felt[-rim:, :].mean() > 0.35
                 and np.mean(patch.min(2) > 158) < 0.59
+                and (
+                    felt[-rim:, :].mean() > 0.35
+                    or (
+                        abs(x + w / 2 - center - 0.530 * scale) < 0.015 * scale
+                        and abs(y + h / 2 - im.shape[0] / 2 - 0.258 * scale) < 0.015 * scale
+                        and h < 0.103 * scale
+                        and felt[:rim, :].mean() > 0.22
+                        and countdown(im)
+                    )
+                )
             ):
                 return (), False
     if not 2 <= len(options) <= 16:

@@ -11,6 +11,8 @@ from tempfile import NamedTemporaryFile
 import cv2
 from core.contracts import SEATS, unpack
 from execution.visual import turn_timer
+from recognition.choices import countdown
+from recognition.settlement import MATCH
 
 NAME = re.compile(r"run-\d{8}-\d{12}-stall-\d{6,}\.html")
 LIMIT = 192 * 1024**2
@@ -129,6 +131,7 @@ class Watchdog:
 
     def _at_table(self):
         self.away_at = self.scene_at = self.scene = self.known_page = None
+        self.matching = False
         self.table_reads = 0
 
     def _since(self, now):
@@ -186,6 +189,7 @@ class Watchdog:
             # thumbnail barely changes, start timing the next view here.
             self.away_at = now
             self.scene = self.scene_at = None
+            self.matching = label == MATCH
         if label in ("舍牌", "补点舍牌", "确认选牌", "立直"):
             self.last_press = now
             self.last_click = tile
@@ -289,7 +293,7 @@ class Watchdog:
         if self.page_at is not None and self.page != "unknown" and "unknown" not in self.fired:
             delay, message = {
                 "modal": (5, "弹窗持续遮挡"),
-                "确认再来一场": (15, "确认续局后仍未翻页"),
+                MATCH: (15, "续局确认框长时间未关闭"),
             }.get(self.page, (5, f"页面未推进 · {self.page}"))
             if now - self.page_at >= delay:
                 self._trigger(now, "page", message, self.page_at)
@@ -301,14 +305,19 @@ class Watchdog:
             and self.page
             and not self.fired.intersection({"page", "unknown"})
         ):
-            delay = 15 if self.known_page == "确认再来一场" else 14
-            if self.scene_at is not None and now - self.scene_at >= delay:
+            # After the actual rematch click the loading art can remain
+            # identical while the thin progress bar moves for 15+ seconds.
+            # A still-visible confirmation dialog retains its own timeout.
+            loading = self.matching and self.page == "unknown"
+            stable = 15 if self.known_page == MATCH else 14
+            if now - self.away_at >= PAGE_LIMIT:
+                reason = "续局后长时间未回到牌桌" if loading else "长时间未能回到牌桌"
+                self._trigger(now, "unknown", reason, self.away_at)
+            elif not loading and self.scene_at is not None and now - self.scene_at >= stable:
                 name = "弹窗" if self.known_page == "modal" else self.known_page
                 if not name or (self.page == "unknown" and now - self.page_at >= 2):
                     name = "未识别页面"
                 self._trigger(now, "page", f"画面长时间没有变化 · {name}", self.scene_at)
-            elif now - self.away_at >= PAGE_LIMIT:
-                self._trigger(now, "unknown", "长时间未能回到牌桌", self.away_at)
         if self.progress_at is not None and self.page is None and now - self.progress_at >= 25:
             self._trigger(now, "table", "牌山及四家牌河长时间没有进展", self.progress_at)
         if self.silent_since is not None and now - self.silent_since >= SILENCE:
@@ -336,6 +345,8 @@ class Watchdog:
                 self.log("gap", reason, now, now - start, engine)
             self.gap = None
         timer = turn_timer(image) is not None
+        if not timer and countdown(image):
+            timer = "倒计时"
         # Ignore isolated sparkles. A change of page (e.g. from scores to
         # rewards) should restart the short wait, even without a known title.
         if self.away_at is not None:
@@ -429,6 +440,8 @@ class Watchdog:
             ):
                 changed = self.known_page is not None
                 self.known_page = page
+                if page != MATCH:
+                    self.matching = False
                 if changed:
                     if self.fired.intersection({"page", "unknown"}):
                         self.away_at = self.page_at

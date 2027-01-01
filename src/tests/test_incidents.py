@@ -158,9 +158,52 @@ class TestIncidents(unittest.TestCase):
             self.feed(unknown, 28 + 2 * i, 2)
         self.feed(unknown, 35, 16)
         self.pic = np.full_like(self.pic, 200)
-        self.feed(unknown, 43, 19)
-        self.feed(scene(), 52.5, 8)
+        self.feed(unknown, 43, 35)
+        self.feed(scene(), 60.5, 8)
         self.assertEqual(self.rows(), [])
+
+    def test_confirmed_rematch_still_saves_an_unusually_long_load(self):
+        action = "确认再来一场"
+        dialog = Analysis(
+            Observation(status=action, settlement=Settlement(action, (10, 20))), {}
+        )
+        self.feed(dialog, 0, 2)
+        self.w.press(0.9, action, "")
+        self.feed(Analysis(Observation(status="等待清晰牌桌"), {}), 1, 74)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("续局", self.rows()[0]["reason"])
+        self.assertGreaterEqual(self.rows()[0]["duration"], 35)
+        self.assertTrue(any(e.get("press") == action for _, e in self.clip()["events"]))
+
+    def test_visible_rematch_dialog_is_not_a_loading_screen(self):
+        action = "确认再来一场"
+        dialog = Analysis(
+            Observation(status=action, settlement=Settlement(action, (10, 20))), {}
+        )
+        self.feed(dialog, 0, 2)
+        self.w.press(0.9, action, "")
+        self.feed(dialog, 1, 28)
+        self.assertFalse(self.rows())
+        self.feed(dialog, 15, 4)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("确认框", self.rows()[0]["reason"])
+        self.assertEqual(self.rows()[0]["duration"], 15)
+
+    def test_new_reward_ends_loading_grace_even_if_title_then_flickers(self):
+        action = "确认再来一场"
+        dialog = Analysis(
+            Observation(status=action, settlement=Settlement(action, (10, 20))), {}
+        )
+        reward = Analysis(
+            Observation(status="获得奖励", settlement=Settlement("获得奖励", (10, 20))), {}
+        )
+        self.feed(dialog, 0, 2)
+        self.w.press(0.9, action, "")
+        self.feed(reward, 1, 3)
+        self.feed(Analysis(Observation(status="等待清晰牌桌"), {}), 2.5, 30)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("未识别页面", self.rows()[0]["reason"])
+        self.assertTrue(14 <= self.rows()[0]["duration"] < 15)
 
     def test_modal_and_settlement_even_without_table_and_no_repeat_on_long_freeze(self):
         reward = Analysis(
@@ -437,6 +480,53 @@ class TestIncidents(unittest.TestCase):
 
 
 class CoveredChoice(unittest.TestCase):
+    def test_countdown_is_not_a_lone_combination_tile_at_15_scales(self):
+        from recognition.choices import countdown, read_choices
+
+        assets = Path(__file__).resolve().parents[2] / "validation"
+        pair = cv2.imdecode(
+            np.frombuffer((assets / "details/countdown.png").read_bytes(), np.uint8), 1
+        )
+        hand = [(271, 866, 86, 135)]
+        for strip, box in zip(np.vsplit(pair, 2), ((1467, 721, 58, 89), (1463, 720, 62, 92))):
+            table = np.zeros((1009, 1920, 3), np.uint8)
+            table[693:846, 1432:1680] = strip
+            for width in (
+                640,
+                800,
+                960,
+                1024,
+                1152,
+                1280,
+                1366,
+                1440,
+                1536,
+                1600,
+                1680,
+                1920,
+                2048,
+                2560,
+                3840,
+            ):
+                scale = width / 1920
+                pic = cv2.resize(
+                    table, (width, round(1009 * scale)), interpolation=cv2.INTER_AREA
+                )
+                boxes, row = (tuple(round(a * scale) for a in b) for b in (box, hand[0]))
+                self.assertTrue(countdown(pic), width)
+                self.assertEqual(read_choices(pic, [boxes], [row], 1010 * scale), ((), False))
+            # Losing the + sign or replacing it with a solid yellow plaque
+            # must leave the original unresolved candidate in place.
+            for color in ((0, 0, 0), (65, 183, 249)):
+                changed = table.copy()
+                changed[759:805, 1542:1579] = color
+                self.assertFalse(countdown(changed))
+                self.assertEqual(read_choices(changed, [box], hand, 1010), ((), True))
+            # Even with a real timer beside it, an upright face is not a digit.
+            x, y, w, h = box
+            table[y : y + h, x : x + w] = 206
+            self.assertEqual(read_choices(table, [box], hand, 1010), ((), True))
+
     def test_real_popup_reads_all_three_pairs_with_the_red_five(self):
         from recognition.table import recognize_frame
 

@@ -147,7 +147,7 @@ function render(n) {
     ["最近识别", [e.status,e.frame?"#"+e.frame:"",e.delay>=0?e.delay+" ms":""].filter(Boolean).join(" · ")],
     ["控制",control],["建议",[e.action,e.tile,e.strategy].filter(Boolean).join(" ") || e.message],
     ["上次点击",click],["手牌",e.hand],["自家牌河",[e.river,e.riichi && "已立直"].filter(Boolean).join(" · ")],
-    ["余牌",e.remaining],["加时数字",timer ? "可见" : "未检出"],
+    ["余牌",e.remaining],["计时区",timer === "倒计时" ? timer : timer ? "加时" : "未检出"],
     ["来牌与组合",[e.incoming,...(e.choices || [])].filter(Boolean).join(" / ")],
     ["待核区域",warnings(e)],["决策说明",e.detail]
   ];
