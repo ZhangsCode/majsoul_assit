@@ -143,6 +143,45 @@ class TestIncidents(unittest.TestCase):
         self.assertGreaterEqual(self.rows()[0]["stamp"], 17)
         self.assertTrue(any(e.get("press") == "结算确认" for _, e in self.clip()["events"]))
 
+    def test_winning_hand_still_visible_after_the_button_disappears(self):
+        self.feed(scene(draw=True, actions=("自摸", "过")), 0, 3)
+        self.w.press(1.4, "自摸", "")
+        self.feed(scene(draw=True), 1.5, 4)
+        self.feed(Analysis(Observation(status="等待清晰牌桌"), {}), 3.5, 12)
+        self.assertFalse(self.rows())
+        self.feed(scene(draw=True, hand_number=2), 9.5, 8)
+        self.assertEqual([r["type"] for r in self.rows()], ["turn"])
+        self.assertGreaterEqual(self.rows()[0]["stamp"], 12)
+
+    def test_round_end_still_watches_the_prompt_and_real_countdown(self):
+        win = scene(draw=True, actions=("自摸", "过"))
+        self.feed(win, 0, 3)
+        self.w.press(1.4, "自摸", "")
+        self.feed(win, 1.5, 8)
+        self.assertEqual([r["type"] for r in self.rows()], ["turn"])
+        self.w.reset("下一局")
+        self.feed(win, 6, 3)
+        self.w.press(7.4, "自摸", "")
+        with patch("desktop.incidents.countdown", return_value=True):
+            self.feed(scene(draw=True), 7.5, 8)
+        self.assertEqual([r["type"] for r in self.rows()], ["turn", "turn"])
+
+    def test_reward_reports_whether_a_click_was_sent(self):
+        page = Analysis(
+            Observation(status="获得奖励", settlement=Settlement("获得奖励", (10, 20))), {}
+        )
+        self.feed(page, 0, 14)
+        self.assertIn("未记录到点击", self.rows()[0]["reason"])
+        self.w.reset("下一局")
+        self.feed(page, 7, 4)
+        self.w.press(8.9, "获得奖励", "")
+        self.feed(page, 9, 12)
+        rows = self.rows()
+        self.assertEqual(len(rows), 2)
+        self.assertIn("已点获得奖励", rows[1]["reason"])
+        self.assertGreaterEqual(rows[1]["stamp"], 13.9)
+        self.assertTrue(any(e.get("press") == "获得奖励" for _, e in self.clip(1)["events"]))
+
     def test_long_scoring_animation_then_rematch_does_not_share_one_deadline(self):
         unknown = Analysis(Observation(status="等待清晰牌桌"), {})
         self.feed(scene(), 0, 6)

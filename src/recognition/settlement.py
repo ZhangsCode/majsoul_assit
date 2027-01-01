@@ -95,24 +95,36 @@ class _Page:
         return fill.mean() > 0.69
 
     def _dim_hand(self, u, y, dx, dy):
-        """A dimmed tile can extend behind the empty rematch slot.
-
-        Require the same neutral paper above and below the button strip.
-        A blue button, a bright label or an isolated rectangle cannot qualify.
-        """
+        """Check for dark hand tiles or shorter melds behind an empty rematch slot."""
         strip = self.image[y - 2 * dy : y + 2 * dy, u - dx : u + dx]
         if strip.shape[:2] != (4 * dy, 2 * dx):
             return False
         middle = strip[dy : 3 * dy]
         bright = middle.max(axis=2) > 67
-        if middle.max() > 84 or (np.ptp(middle, axis=2)[bright] > 18).mean() > 0.06:
+        if (
+            not bright.any()
+            or middle.max() > 84
+            or (np.ptp(middle, axis=2)[bright] > 18).mean() > 0.06
+        ):
             return False
         paper = (strip.min(axis=2) >= 48) & (np.ptp(strip, axis=2) <= 16)
         border = max(2, dy // 2)
         columns = (paper[:border].mean(axis=0) > 0.35) & (paper[-border:].mean(axis=0) > 0.35)
-        return bool(
-            0.12 < columns.mean() < 0.96 and bright[:, columns].sum() >= 0.76 * bright.sum()
-        )
+        if 0.12 < columns.mean() < 0.96 and bright[:, columns].sum() >= 0.76 * bright.sum():
+            return True
+        # Open melds are too short to reach the top and bottom of the strip.
+        # Require ink on neutral paper, the lower tile edge and the dark table
+        # below it in matching columns. Never accept a flat disabled button.
+        gray = cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY)
+        ink = (gray[dy : 3 * dy] < 40).mean()
+        if not 0.06 < ink < 0.35 or paper[dy : 3 * dy].mean() < 0.48:
+            return False
+        edge = max(1, round(dy / 5))
+        face = gray[3 * dy - edge : 3 * dy].mean(axis=0)
+        rim = gray[3 * dy + edge : 3 * dy + 2 * edge].mean(axis=0)
+        below = gray[-edge:].mean(axis=0)
+        tiles = (face > 59) & (rim > 46) & (rim < 60) & (face > rim + 6) & (below < 40)
+        return bool(tiles.mean() > 0.55 and bright[:, tiles].sum() >= 0.55 * bright.sum())
 
     def read(self):
         # The two headings overlap in screen space. Always inspect the upper layer first.

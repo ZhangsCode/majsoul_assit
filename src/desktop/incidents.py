@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 import cv2
 from core.contracts import SEATS, unpack
+from execution.guards import ROUND_END
 from execution.visual import turn_timer
 from recognition.choices import countdown
 from recognition.settlement import MATCH
@@ -120,6 +121,7 @@ class Watchdog:
         self.turn = self.last_signal = self.page = self.progress = None
         self.last_control = self.engine = ""
         self.recent_press = None
+        self.hand_key = self.finished_hand = None
         self.last_board = self.last_press = self.readback = None
         self.last_click = ""
         self._at_table()
@@ -131,6 +133,7 @@ class Watchdog:
 
     def _at_table(self):
         self.away_at = self.scene_at = self.scene = self.known_page = None
+        self.page_press = None
         self.matching = False
         self.table_reads = 0
 
@@ -183,6 +186,7 @@ class Watchdog:
     def press(self, now, label, tile):
         self.pressed = True
         self.recent_press = now
+        self.finished_hand = self.hand_key if label in ROUND_END else None
         self.silent_since = now
         if self.page == label:
             # Several result screens share dark backgrounds. Even if the
@@ -190,6 +194,9 @@ class Watchdog:
             self.away_at = now
             self.scene = self.scene_at = None
             self.matching = label == MATCH
+            self.page_press = label
+            if not self.matching:
+                self.page_at = now
         if label in ("舍牌", "补点舍牌", "确认选牌", "立直"):
             self.last_press = now
             self.last_click = tile
@@ -275,6 +282,15 @@ class Watchdog:
         right = unpack(b.hand)[-1] if b.size == 14 else ""
         self.last_board = key, river, b.riichi[0], right, now
 
+    def _page_reason(self, name):
+        if name == "modal":
+            return "弹窗持续遮挡"
+        if name == MATCH:
+            return "续局确认框长时间未关闭"
+        if self.page_press == name:
+            return f"已点{name}，页面仍未关闭"
+        return f"已识别{name}，未记录到点击"
+
     def _tick(self, now):
         anchor = self.last_result if self.last_result is not None else self.started
         if anchor is None:
@@ -291,12 +307,9 @@ class Watchdog:
                 message = "点击后仍在等待操作" if self.pressed else "轮到操作，尚未提交"
                 self._trigger(now, "turn", message, self.turn)
         if self.page_at is not None and self.page != "unknown" and "unknown" not in self.fired:
-            delay, message = {
-                "modal": (5, "弹窗持续遮挡"),
-                MATCH: (15, "续局确认框长时间未关闭"),
-            }.get(self.page, (5, f"页面未推进 · {self.page}"))
+            delay = 15 if self.page == MATCH else 5
             if now - self.page_at >= delay:
-                self._trigger(now, "page", message, self.page_at)
+                self._trigger(now, "page", self._page_reason(self.page), self.page_at)
         # The very same reward screen may alternate between an OCR result,
         # an unidentified page and a single reading of the table behind it.
         # Don't give it a new timeout on each label change.
@@ -314,10 +327,12 @@ class Watchdog:
                 reason = "续局后长时间未回到牌桌" if loading else "长时间未能回到牌桌"
                 self._trigger(now, "unknown", reason, self.away_at)
             elif not loading and self.scene_at is not None and now - self.scene_at >= stable:
-                name = "弹窗" if self.known_page == "modal" else self.known_page
+                name = self.known_page
                 if not name or (self.page == "unknown" and now - self.page_at >= 2):
-                    name = "未识别页面"
-                self._trigger(now, "page", f"画面长时间没有变化 · {name}", self.scene_at)
+                    message = "画面长时间没有变化 · 未识别页面"
+                else:
+                    message = self._page_reason(name)
+                self._trigger(now, "page", message, self.scene_at)
         if self.progress_at is not None and self.page is None and now - self.progress_at >= 25:
             self._trigger(now, "table", "牌山及四家牌河长时间没有进展", self.progress_at)
         if self.silent_since is not None and now - self.silent_since >= SILENCE:
@@ -383,7 +398,13 @@ class Watchdog:
             else ("modal" if obs.modal else None if live else "unknown")
         )
         prompt = bool(verified or obs.layout.choices or (b and b.actions))
-        draw = bool(live and b.size == 14 and not b.riichi[0])
+        # A winning hand can stay visible after the prompt vanishes. Suppress
+        # only that hand as a signal. Buttons and timers are still independent.
+        if live:
+            self.hand_key = (b.round, b.seat, b.hand_number, b.honba, b.hand, b.melds)
+        draw = bool(
+            live and b.size == 14 and not b.riichi[0] and self.hand_key != self.finished_hand
+        )
         self.last_result = now
         self.fired.discard("analysis")
         self._event(
@@ -443,6 +464,7 @@ class Watchdog:
                 if page != MATCH:
                     self.matching = False
                 if changed:
+                    self.page_press = None
                     if self.fired.intersection({"page", "unknown"}):
                         self.away_at = self.page_at
                         self.fired.difference_update({"page", "unknown"})

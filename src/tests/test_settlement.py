@@ -21,6 +21,7 @@ from tools.build_settlement_features import features
 
 SRC = Path(__file__).resolve().parents[1]
 PAGES = SRC.parent / "validation" / "settlement"
+WIDTHS = (640, 800, 960, 1024, 1152, 1280, 1366, 1440, 1536, 1600, 1680, 1920, 2048, 2560, 3840)
 CASES = (
     ("ranking", "结算确认", 1692, 925),
     ("rank-progress", "结算确认", 1692, 925),
@@ -36,27 +37,40 @@ def read(path):
 
 
 class SettlementVision(TestCase):
+    def test_short_exposed_meld_near_confirm_with_compression_and_obstructions(self):
+        # The lower lip of the tiles is still visible just below the button.
+        crop = read(PAGES.parent / "details" / "end-meld.png")
+        page = read(PAGES / "ranking.png")[23:].copy()
+        page[857:1003, 1280:1829] = crop
+        for w in WIDTHS:
+            with self.subTest(width=w):
+                img = cv2.resize(
+                    page, (w, round(1009 * w / 1920)), interpolation=cv2.INTER_AREA
+                )
+                target = read_settlement(img)
+                self.assertIsNotNone(target)
+                self.assertEqual(target.action, "结算确认")
+        for y1, y2, color in (
+            (895, 953, (71, 71, 71)),
+            (886, 963, (70, 62, 30)),
+            (954, 967, (24, 22, 23)),
+            (920, 935, (180, 180, 180)),
+        ):
+            obscured = page.copy()
+            obscured[y1:y2, 1310:1547] = color
+            self.assertIsNone(read_settlement(obscured))
+        dual = read(PAGES / "rematch.png")[23:]
+        rematch = dual.copy()
+        rematch[857:1003, 1280:1829] = crop
+        self.assertIsNone(read_settlement(rematch))
+        page[876:977, 1304:1552] = dual[876:977, 1304:1552]
+        self.assertEqual(read_settlement(page).action, "再来一场")
+
     def test_dim_hand_behind_confirmation_is_not_a_disabled_rematch_button(self):
         pair = read(PAGES.parent / "details" / "end-hand.png")
         page = read(PAGES / "ranking.png")[23:].copy()
         page[857:1003, 1280:1829] = pair
-        for w in (
-            640,
-            800,
-            960,
-            1024,
-            1152,
-            1280,
-            1366,
-            1440,
-            1536,
-            1600,
-            1680,
-            1920,
-            2048,
-            2560,
-            3840,
-        ):
+        for w in WIDTHS:
             scaled = cv2.resize(page, (w, round(1009 * w / 1920)), interpolation=cv2.INTER_AREA)
             self.assertEqual(read_settlement(scaled).action, "结算确认", w)
         sheet = read(PAGES / "rematch.png")[23:]
@@ -79,23 +93,7 @@ class SettlementVision(TestCase):
         for name, action in [("ranking", "结算确认"), ("rematch", "再来一场")]:
             page = read(PAGES / (name + ".png"))[23:].copy()
             page[40:126, 840:1040] = band
-            for w in (
-                640,
-                800,
-                960,
-                1024,
-                1152,
-                1280,
-                1366,
-                1440,
-                1536,
-                1600,
-                1680,
-                1920,
-                2048,
-                2560,
-                3840,
-            ):
+            for w in WIDTHS:
                 scaled = cv2.resize(
                     page, (w, round(w * 1009 / 1920)), interpolation=cv2.INTER_AREA
                 )
@@ -124,23 +122,7 @@ class SettlementVision(TestCase):
         for name, label, x, y in CASES:
             image = read(PAGES / (name + ".png"))
             for top in (23, 0):
-                for w in (
-                    640,
-                    800,
-                    960,
-                    1024,
-                    1152,
-                    1280,
-                    1366,
-                    1440,
-                    1536,
-                    1600,
-                    1680,
-                    1920,
-                    2048,
-                    2560,
-                    3840,
-                ):
+                for w in WIDTHS:
                     with self.subTest(name=name, width=w, top=top):
                         scale = w / 1920
                         pic = cv2.resize(
