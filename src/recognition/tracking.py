@@ -16,7 +16,12 @@ def _pointed_rim(im, box, scale):
         return False
     b, g, r = cv2.split(cut.astype(np.int16))
     cyan = (g >= 108) & (g >= b - 29) & (g - r >= 27) & (b - r >= 11)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(cyan.astype(np.uint8), connectivity=8)
+    # The centre of the pointer changes from cyan to pale yellow-green
+    # during the bright half of the pulse. Both require the same geometry.
+    lime = (g > 218) & (g - b > 12) & (g - r > 18) & (b > 118) & (r > 136)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(
+        (cyan | lime).astype(np.uint8), connectivity=8
+    )
     for index, (dx, dy, width, height, _) in enumerate(stats[1:], 1):
         if not (
             0.020 < width / scale < 0.036
@@ -45,6 +50,39 @@ def _pointed_rim(im, box, scale):
         ):
             return True
     return False
+
+
+def _shared_right_rim(im, current, previous, scale):
+    """A single lit frame can extend down into the preceding right-side tile."""
+    x, y, w, h = current
+    px, py, pw, ph = previous
+    if not (
+        0.060 < w / scale < 0.088
+        and abs(px - x) + abs(pw - w) < 0.016 * scale
+        and 0.026 < (py - y) / scale < 0.046
+        and abs(py - y - h) < 0.009 * scale
+    ):
+        return False
+    gap = max(3, round(0.020 * scale))
+    # Both rails must span the join, then disappear before the bottom
+    # edge of the previous tile. Two separate frames fail this check.
+    above = y + round(0.35 * h)
+    lower = py + round(0.45 * ph)
+    bottom = py + ph
+    patch = im[above : bottom + gap, x - gap : px + pw + gap]
+    if (
+        patch.shape[:2] != (bottom + gap - above, px + pw - x + 2 * gap)
+        or not above < lower < bottom
+    ):
+        return False
+    b, g, r = cv2.split(patch.astype(np.int16))
+    lit = (g > 121) & (b > 96) & (g - r > 35) & (g - b > -21)
+    for rail in (lit[:, :gap], lit[:, -gap:]):
+        if np.any(rail[: lower - above], axis=1).mean() < 0.87:
+            return False
+        if np.any(rail[bottom - above :], axis=1).mean() > 0.12:
+            return False
+    return True
 
 
 def _rim_score(im, box, scale, neighbors=()):
@@ -118,7 +156,18 @@ def glow_evidence(im, d):
     if not aligned or pos != len(d["river_boxes"][seat]) - 1:
         return None, True
     if len(candidates) > 1 and candidates[1][0] > 0.54 * score:
-        return None, True
+        # A pointer by itself must never suppress a conflicting source.
+        rects = d["river_boxes"][seat]
+        if not (
+            seat == 1
+            and pos > 0
+            and candidates[1][1:3] == (seat, pos - 1)
+            and (len(candidates) == 2 or candidates[2][0] <= 0.54 * score)
+            and _pointed_rim(im, rects[pos], s)
+            and not _pointed_rim(im, rects[pos - 1], s)
+            and _shared_right_rim(im, rects[pos], rects[pos - 1], s)
+        ):
+            return None, True
     return dict(seat=seat, tile=unpack(d["rivers"][seat])[-1]), False
 
 

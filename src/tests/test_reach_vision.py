@@ -43,6 +43,45 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+    def test_one_right_rim_over_two_tiles_at_different_scales(self):
+        from recognition.table import _boxes, _rivers
+
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        widths = (640, 720, 768, 800, 854, 896, 920, 960, 1024, 1080, 1152, 1200,
+                  1280, 1366, 1440, 1536, 1600, 1680, 1760, 1920, 2048, 2560, 3840)
+        for sample, code in zip(np.hsplit(fixture("side-light"), 2), ("5z", "1p")):
+            raw[260:424, 1096:1236] = sample
+            for width in widths:
+                k = width / 1920
+                im = cv2.resize(raw, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+                rivers, _, _, boxes = _rivers(im, _boxes(im), 1010.264 * k, -1.182 * k, [])
+                self.assertEqual(rivers[1][-2:], ["6z", code], width)
+                data = dict(
+                    boxes=[[width / 2 - 1010.264 * k * 0.682, 0, 0, 0]],
+                    rivers=["".join(row) for row in rivers],
+                    river_boxes=boxes,
+                )
+                self.assertEqual(glow_evidence(im, data), (dict(seat=1, tile=code), False), width)
+
+    def test_shared_rim_rejects_missing_tip_breaks_and_other_sources(self):
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        raw[260:424, 1096:1236] = np.hsplit(fixture("side-light"), 2)[0]
+        right = [(1132, 342, 69, 42), (1127, 308, 68, 35)]
+        data = dict(
+            boxes=[(271, 866, 86, 135)],
+            rivers=["", "65z", "", "4p"],
+            river_boxes=[[], right, [], [(600, 411, 70, 42)]],
+        )
+        self.assertEqual(glow_evidence(raw, data), (dict(seat=1, tile="5z"), False))
+        for start, end in ((260, 306), (331, 340)):
+            damaged = raw.copy()
+            damaged[start:end] = 30
+            self.assertEqual(glow_evidence(damaged, data), (None, True))
+        for a, b in (((1127, 337), (1206, 389)), ((595, 406), (675, 458))):
+            other = raw.copy()
+            cv2.rectangle(other, a, b, (138, 196, 82), 4)
+            self.assertEqual(glow_evidence(other, data), (None, True))
+
     def test_pointer_on_previous_nine_keeps_the_incoming_eight(self):
         from recognition.table import _boxes, _rivers
 
