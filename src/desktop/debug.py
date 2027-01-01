@@ -445,6 +445,7 @@ class Recorder:
             state=b.to_wire() if b else None,
             reply=r,
             scores=obs.layout.scores,
+            timings=result.timings,
             verified=sorted(obs.layout.verified),
             enabled=obs.layout.enabled,
             stamp=round(stamp, 3),

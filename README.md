@@ -12,6 +12,8 @@
 
 > **默认仅提示。按 F8 开启自动打牌，再按 F8 关闭。** 开启后会移动真实鼠标，并在失焦约 3 秒后自动切回雀魂。需要用其他窗口时，先按 F8 关闭。当前主要适配 Windows 上 Steam 版中文四人桌。画面识别和自动操作可能违反平台规则，请仅在允许的环境中使用。
 
+**v0.9.10** 修复 JianYangAI 在部分复杂牌形上反复超时、来不及舍牌的问题。相同花色的拆牌结果可以复用。拆牌持续太久会用当前牌面向本地规则重新求解，自动打牌仍需复核新画面。[异常回放](使用说明.md#异常回放)增加识别和决策分项耗时，加时用完后仍能记录[白色倒计时](validation/details/countdown-solo.png)。
+
 **v0.9.9** 局末卡住时，回放会标明页面有没有识别成功、助手有没有点过该按钮。自摸后还留在桌面的和牌不再单独触发出牌等待。结算时能识别[确认按钮左边较矮的暗色副露](validation/details/end-meld.png)。
 
 **v0.9.8 增加[异常回放](使用说明.md#异常回放)**。同时打开 Debug 和自动打牌，遇到操作迟迟没有完成、结算不翻页、按键未识别或读屏停顿时，助手会把前后画面保存到本机。点面板下方「回放目录」，双击 HTML 就能逐帧核对建议、点击和自家牌河。另修复[倒计时数字](validation/details/countdown.png)被误认成残缺的鸣牌菜单、[三组吃牌选项](validation/details/chi-three.png)挡住牌河、跳过立直前后建议变化引起的等待，以及[结算按钮旁的暗色手牌](validation/details/end-hand.png)引起的漏判。
@@ -89,7 +91,7 @@
 | Node.js | 22 及以上。用于规则、Kobalab 牌效和建议复核。JianYangAI 在本地 Python 子进程中推理 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.9 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.9-windows.zip` 核对校验文件中的摘要。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.10 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.10-windows.zip` 核对校验文件中的摘要。
 
 完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 

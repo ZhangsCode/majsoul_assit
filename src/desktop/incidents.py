@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import cv2
+import numpy as np
 from core.contracts import SEATS, unpack
 from execution.guards import ROUND_END
 from execution.visual import turn_timer
@@ -22,6 +23,33 @@ INTERVAL = 0.30
 ENTRY = 3.0
 PAGE_LIMIT = 35.0
 SILENCE = 60.0
+
+
+def lone_countdown(frame):
+    """Debug only. With the time bank empty there is no golden plus."""
+    h, w = frame.shape[:2]
+    scale = min(h, w * 9 / 16)
+    if scale < 320:
+        return False
+    x, y = round(w / 2 + 0.530 * scale), round(h / 2 + 0.258 * scale)
+    dx, dy = round(0.048 * scale), round(0.059 * scale)
+    crop = frame[y - dy : y + dy, x - dx : x + dx]
+    pale = (crop.min(axis=2) > 158) & (np.ptp(crop, axis=2) < 42)
+    u, v, width, height = cv2.boundingRect(pale.astype(np.uint8))
+    if not (
+        0.023 * scale < width < 0.068 * scale
+        and 0.081 * scale < height < 0.101 * scale
+        and abs(u + width / 2 - dx) < 0.009 * scale
+        and abs(v + height / 2 - dy) < 0.010 * scale
+        and 0.34 < pale.sum() / (width * height) < 0.65
+    ):
+        return False
+    blue, green, red = cv2.split(crop.astype(np.int16))
+    felt = (blue > red + 32) & (green > red + 10) & (red < 98)
+    edge = round(0.010 * scale)
+    return bool(
+        felt.mean() > 0.54 and felt[:, :edge].mean() > 0.82 and felt[:, -edge:].mean() > 0.82
+    )
 
 
 class ClipStore:
@@ -182,6 +210,11 @@ class Watchdog:
         if note != self.last_control:
             self.last_control = note
             self._event(now, control=note)
+
+    def expired(self, now, stamp, timings, reason):
+        # No state, suggested target or turn signal from an expired result.
+        # Preserve the gap since the last usable analysis for the watchdog.
+        self._event(now, status=reason, delay=round(1000 * (now - stamp)), timings=timings)
 
     def press(self, now, label, tile):
         self.pressed = True
@@ -360,7 +393,7 @@ class Watchdog:
                 self.log("gap", reason, now, now - start, engine)
             self.gap = None
         timer = turn_timer(image) is not None
-        if not timer and countdown(image):
+        if not timer and (countdown(image) or lone_countdown(image)):
             timer = "倒计时"
         # Ignore isolated sparkles. A change of page (e.g. from scores to
         # rewards) should restart the short wait, even without a known title.
@@ -412,6 +445,7 @@ class Watchdog:
             status=obs.status or ("牌桌" if live else "未识别"),
             frame=frame_id,
             delay=round(1000 * (now - stamp)),
+            timings=result.timings,
             action=reply.get("action", ""),
             tile=reply.get("tile", ""),
             message=str(reply.get("message") or "")[:96],

@@ -2,12 +2,36 @@
 
 import hashlib
 import sys
+import time
 from functools import lru_cache
 from types import ModuleType
 
 import numpy as np
 
 from . import FAMILIES, HOME, MANIFEST, width
+
+
+class SearchLimit(Exception):
+    """The worker still has time to ask the local rules about this board."""
+
+
+class SuitPartitions:
+    """Memoize the installed policy's pure one-suit function, never a decision."""
+
+    def __init__(self, partition):
+        self.cached = lru_cache(maxsize=768)(lambda key: partition(list(key)))
+        self.deadline = None
+
+    def __call__(self, tiles):
+        # The original function recurses through its own static method, so
+        # even an unusually expensive first search checks its budget often.
+        if self.deadline is not None and time.perf_counter() >= self.deadline:
+            raise SearchLimit
+        shapes = self.cached(tuple(tiles))
+        # The caller works with mutable lists. Do not share them across turns
+        # or let a downstream mutation contaminate the recursive cache.
+        return [[group[:] for group in shape] for shape in shapes]
+
 
 # Import only the audited strategy modules, in dependency order. The upstream
 # network client, legacy diagnostics and pickle loader are never invoked.

@@ -230,6 +230,8 @@ class Analysis:
     # Display-only cue supplied by the local executor, never by a child engine.
     selection: Choice | None = None
     continuation: bool = False  # Executor is following a previously submitted decision.
+    # Local diagnostics only. Board/engine wire formats and equality stay unchanged.
+    timings: tuple[int, int | None] | None = field(default=None, compare=False, repr=False)
 
 
 class Recognizer(Protocol):

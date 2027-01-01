@@ -401,9 +401,23 @@ class Session(QObject):
         epoch, stamp, rect, future, *source = payload
         if self.closing or not self.running or epoch != self.epoch:
             return
-        if self.locate() != rect or self.clock() - stamp > FRESH_SECONDS:
-            if self.debug is not None and self.clock() - stamp > FRESH_SECONDS:
-                self.debug.fault("画面过期")
+        same_window = self.locate() == rect
+        now = self.clock()
+        if not same_window or now - stamp > FRESH_SECONDS:
+            if self.debug is not None and now - stamp > FRESH_SECONDS:
+                reason = "画面过期"
+                if (
+                    same_window
+                    and self.watching
+                    and not future.cancelled()
+                    and not future.exception()
+                ):
+                    late = future.result()
+                    if isinstance(late, Analysis):
+                        if str(late.reply.get("message", "")).startswith("决策超时"):
+                            reason = "画面过期 · 决策超时"
+                        self._trace("expired", now, stamp, late.timings, reason)
+                self.debug.fault(reason)
             self.hold_input("画面过期，等待重读")
             self.invalidate()
             self.review()

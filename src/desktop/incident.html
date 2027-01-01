@@ -143,8 +143,12 @@ function render(n) {
     rail.scrollTop = last.offsetTop - rail.clientHeight * .48;
   } else rail.scrollTop = 0;
   $("facts").replaceChildren();
+  const [vision, decision] = e.timings || [];
+  const elapsed = vision == null ? "" : "识别 " + vision + " ms · " +
+    (decision == null ? "未调用引擎" : "决策 " + decision + " ms");
   const facts = [
     ["最近识别", [e.status,e.frame?"#"+e.frame:"",e.delay>=0?e.delay+" ms":""].filter(Boolean).join(" · ")],
+    ["耗时",elapsed],
     ["控制",control],["建议",[e.action,e.tile,e.strategy].filter(Boolean).join(" ") || e.message],
     ["上次点击",click],["手牌",e.hand],["自家牌河",[e.river,e.riichi && "已立直"].filter(Boolean).join(" · ")],
     ["余牌",e.remaining],["计时区",timer === "倒计时" ? timer : timer ? "加时" : "未检出"],
@@ -152,7 +156,7 @@ function render(n) {
     ["待核区域",warnings(e)],["决策说明",e.detail]
   ];
   for (const [key,value] of facts) {
-    if (!value && ["来牌与组合","待核区域","决策说明"].includes(key)) continue;
+    if (!value && ["耗时","来牌与组合","待核区域","决策说明"].includes(key)) continue;
     const div = document.createElement("div"), label = document.createElement("span");
     label.textContent = key;
     div.append(label, document.createTextNode(value == null || value==="" ? "—" : value));

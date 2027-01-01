@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,8 +14,8 @@ from core.validation import normalize_reply
 from decision.check import SAMPLES
 from decision.engine import JsonEngine, load_config
 from decision.jianyang import FAMILIES, MANIFEST, installed
-from decision.jianyang.model import load_family, logits
-from decision.jianyang.policy import delegate
+from decision.jianyang.model import SearchLimit, SuitPartitions, load_family, logits
+from decision.jianyang.policy import Strategy, delegate
 from decision.jianyang.snapshot import ForecastMemory, TileIds, claim_ids, restore_discards
 from tools.install_jianyang import checked, family_names
 
@@ -27,6 +28,35 @@ def sample(hand, buttons=(), incoming=None):
 
 
 class TestAdapter(unittest.TestCase):
+    def test_suit_memo_keeps_order_and_isolates_mutable_groups(self):
+        calls = []
+
+        def original(tiles):
+            calls.append(tuple(tiles))
+            return [[tiles[:2], tiles[2:]], [tiles[:1], tiles[1:]]]
+
+        cache = SuitPartitions(original)
+        result = cache([2, 3, 4])
+        result[0][0].pop()
+        result[1].clear()
+        self.assertEqual(cache([2, 3, 4]), [[[2, 3], [4]], [[2], [3, 4]]])
+        cache([11, 12, 13])
+        self.assertEqual(calls, [(2, 3, 4), (11, 12, 13)])
+        cache.deadline = 0
+        with self.assertRaises(SearchLimit):
+            cache([2, 3, 4])
+        cache.deadline = None
+        self.assertEqual(cache([2, 3, 4])[0][0], [2, 3])
+
+    def test_search_budget_delegates_current_board_and_resets_deadline(self):
+        strategy = Strategy.__new__(Strategy)
+        strategy.partitions = SuitPartitions(lambda tiles: [[tiles]])
+        with patch("decision.jianyang.policy.Position", side_effect=SearchLimit):
+            result = strategy.propose(SAMPLES["普通舍牌"])
+        self.assertIn("拆牌耗时", result["delegate"])
+        self.assertNotIn("choice", result)
+        self.assertIsNone(strategy.partitions.deadline)
+
     def test_only_fully_known_draw_only_river_can_suppress_a_prediction(self):
         from decision.jianyang.snapshot import classes
         from presentation.text import cut_summary
@@ -273,6 +303,35 @@ class TestRealJianYang(unittest.TestCase):
         self.assertIn("禁止食替", result["strategyNote"])
         self.assertIn("赤五", result["strategyNote"])
         self.assertNotIn("followTile", result)
+
+    def test_deep_search_with_repeated_pinzu_never_restarts_the_worker(self):
+        # These draws previously hit the real 1 s pipe timeout on each retry.
+        board = Board(
+            "256m122367778p4s8m",
+            round="E",
+            seat="W",
+            hand_number=1,
+            honba=0,
+            riichi_sticks=0,
+            points=(25000,) * 4,
+            east_only=True,
+            remaining=46,
+            dora="8s",
+            rivers=("41s231z", "42z1s1p", "8m7s3z33s3p", "92s5p3z3p741z"),
+            calls=("", "", "666z222m", "345999m"),
+            call_groups=((), (), ("666z", "222m"), ("345m", "999m")),
+        )
+        worker = self.engine.transport.proc
+        for tile, expected in (("8m", "2m"), ("7s", "4s"), ("8s", "2m")):
+            current = replace(board, hand=board.hand[:-2] + tile)
+            reply = self.run_board(current)
+            if reply["strategy"] == "JianYangAI":
+                self.assertEqual((reply["action"], reply["tile"]), ("打", expected))
+            else:
+                self.assertEqual(reply["strategy"], "日麻规则")
+                self.assertIn("拆牌耗时", reply["strategyNote"])
+            self.assertEqual(self.run_board(current), reply)
+            self.assertIs(self.engine.transport.proc, worker)
 
     def test_strategy_actions_and_followups(self):
         cases = [

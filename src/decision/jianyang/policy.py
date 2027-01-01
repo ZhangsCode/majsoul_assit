@@ -2,11 +2,12 @@
 
 from collections import Counter
 import random
+import time
 
 from core.contracts import WINDS, unpack
 from core.validation import KuikaeError, normalize_reply
 
-from .model import Ensemble, load_strategy
+from .model import Ensemble, SearchLimit, SuitPartitions, load_strategy
 from .snapshot import ForecastMemory, Position, classes, face
 
 
@@ -132,6 +133,10 @@ def respond(pos, meld_type):
 class Strategy:
     def __init__(self):
         jy, self.table = load_strategy()
+        # This module is private to the verified local worker. Keep the
+        # upstream files byte-identical and use its original enumeration.
+        self.partitions = SuitPartitions(jy.HandParti.partition)
+        jy.HandParti.partition = staticmethod(self.partitions)
         self.player, self.opponent = classes(jy)
         self.meld = jy.Meld
         self.model = Ensemble()
@@ -141,6 +146,8 @@ class Strategy:
         why = delegate(board)
         if why:
             return {"delegate": why}
+        # Leave room for local rule checks and the second visual confirmation.
+        self.partitions.deadline = time.perf_counter() + 0.40
         try:
             # The upstream policy samples certain defensive ties. Keep the
             # same choice across duplicate frames and through a skip button.
@@ -154,7 +161,11 @@ class Strategy:
                 return {"waiting": True, "predictions": pos.forecasts}
             normalize_reply(board, advice)  # includes kuikae, button and exact red tile checks
             return {"choice": advice, "predictions": pos.forecasts}
+        except SearchLimit:
+            return {"delegate": "JianYangAI 拆牌耗时较长，改用本帧规则建议"}
         except KuikaeError as exc:
             return {"delegate": str(exc)}
         except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, AssertionError):
             return {"delegate": "模型动作或牌局待核"}
+        finally:
+            self.partitions.deadline = None

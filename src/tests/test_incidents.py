@@ -3,6 +3,7 @@
 import base64
 import json
 import unittest
+from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,12 +14,14 @@ import numpy as np
 from PyQt5.QtWidgets import QApplication
 
 from core.contracts import Analysis, Board, Discard, Issue, Observation, Settlement
+from core.pipeline import Pipeline
 from desktop.autoplay import Autoplay
 from desktop.debug import Recorder
+from desktop.incidents import lone_countdown
 from desktop.session import Session
 from execution.planner import Planner
 from test_execution import SIZE, menu, read
-from test_session import StubPipeline, StubView
+from test_session import StubController, StubPipeline, StubView
 from tools.debug_report import load, show_incidents
 
 
@@ -331,6 +334,106 @@ class TestIncidents(unittest.TestCase):
         self.w.press(4.3, "舍牌", "2m")
         self.feed(scene("77p"), 4.5, 8)
         self.assertIn("提交 2m", self.rows()[0]["reason"])
+
+    def test_pipeline_separates_read_and_decision_times_including_timeout(self):
+        from unittest.mock import Mock
+
+        reader, engine = Mock(), Mock()
+        reader.read.return_value = scene(draw=True).observation
+        engine.decide.side_effect = TimeoutError()
+        pipe = Pipeline(reader, engine)
+        with patch("core.pipeline.validate_observation"), patch(
+            "core.pipeline.perf_counter", side_effect=(2.0, 2.235, 3.242)
+        ):
+            result = pipe.process(self.pic, 1.0)
+        self.assertEqual(result.timings, (235, 1007))
+        self.assertIn("决策超时", result.reply["message"])
+        self.assertNotIn("timings", result.observation.board.to_wire())
+        self.assertEqual(result, replace(result, timings=None))
+        reader.read.return_value = Observation(status="等待清晰牌桌")
+        with patch("core.pipeline.perf_counter", side_effect=(4.0, 4.041)):
+            result = pipe.process(self.pic, 3.0)
+        self.assertEqual(result.timings, (41, None))
+        engine.decide.assert_called_once()
+
+    def test_expired_analysis_records_cost_without_suggesting_or_clicking(self):
+        rect = (1, 0, 0, 640, 360)
+        view, player = StubView(), StubController()
+        player.hold = lambda *args, **kw: None
+        session = Session(
+            StubPipeline(),
+            view,
+            player=player,
+            debug=self.rec,
+            locate=lambda: rect,
+            clock=lambda: 5.0,
+        )
+        try:
+            session.review()
+            session.set_automatic(True)
+            self.feed(scene(), 0, 4)
+            future = Future()
+            result = replace(
+                scene(draw=True),
+                timings=(312, 1014),
+                reply={"ok": False, "message": "决策超时，下一帧重试"},
+            )
+            future.set_result(result)
+            session.finish((session.epoch, 3.4, rect, future, self.pic))
+            self.assertFalse(player.events or view.items)
+            self.assertEqual(self.w.last_result, 1.62)
+            self.assertIsNone(self.w.turn)
+            self.w.frame(5.1, self.pic, "jianyang")
+            (late,) = [e for _, e in self.clip()["events"] if "决策超时" in e.get("status", "")]
+            self.assertEqual(late["timings"], [312, 1014])
+            self.assertNotIn("hand", late)
+            self.assertNotIn("action", late)
+        finally:
+            session.debug = None
+            session.close()
+
+    def test_no_time_bank_counts_as_an_operation_signal_only_for_recording(self):
+        from recognition.choices import countdown
+
+        assets = Path(__file__).resolve().parents[2] / "validation"
+        strip = cv2.imdecode(
+            np.frombuffer((assets / "details/countdown-solo.png").read_bytes(), np.uint8), 1
+        )
+        table = np.zeros((1009, 1920, 3), np.uint8)
+        for digit in np.hsplit(strip, 5):
+            table[693:840, 1432:1610] = digit
+            self.assertFalse(countdown(table))
+            for w in (
+                640,
+                800,
+                960,
+                1024,
+                1152,
+                1280,
+                1366,
+                1440,
+                1536,
+                1600,
+                1680,
+                1920,
+                2048,
+                2560,
+                3840,
+            ):
+                self.pic = cv2.resize(
+                    table, (w, round(1009 * w / 1920)), interpolation=cv2.INTER_AREA
+                )
+                self.assertTrue(lone_countdown(self.pic), w)
+        self.pic = cv2.resize(table, (960, 505))
+        self.feed(Analysis(Observation(status="手牌待确认"), {}), 0, 9)
+        self.assertEqual([r["type"] for r in self.rows()], ["turn"])
+        self.assertFalse(self.rows("click"))
+        self.assertEqual(self.clip()["frames"][0][1], "倒计时")
+        table[718:811, 1466:1526] = 213
+        self.assertFalse(lone_countdown(table))
+        for path in (assets / "settlement").glob("*.png"):
+            frame = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)[23:]
+            self.assertFalse(lone_countdown(frame), path.name)
 
     def test_analysis_backlog_with_live_capture_and_safe_timeline(self):
         self.feed(scene(), 0, 3)
