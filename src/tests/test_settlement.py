@@ -36,6 +36,44 @@ def read(path):
 
 
 class SettlementVision(TestCase):
+    def test_dim_hand_behind_confirmation_is_not_a_disabled_rematch_button(self):
+        pair = read(PAGES.parent / "details" / "end-hand.png")
+        page = read(PAGES / "ranking.png")[23:].copy()
+        page[857:1003, 1280:1829] = pair
+        for w in (
+            640,
+            800,
+            960,
+            1024,
+            1152,
+            1280,
+            1366,
+            1440,
+            1536,
+            1600,
+            1680,
+            1920,
+            2048,
+            2560,
+            3840,
+        ):
+            scaled = cv2.resize(page, (w, round(1009 * w / 1920)), interpolation=cv2.INTER_AREA)
+            self.assertEqual(read_settlement(scaled).action, "结算确认", w)
+        sheet = read(PAGES / "rematch.png")[23:]
+        for color in ((71, 71, 71), (83, 61, 38), (155, 98, 67), (225, 210, 177)):
+            blocked = page.copy()
+            blocked[886:963, 1310:1547] = color
+            self.assertIsNone(read_settlement(blocked), color)
+        blocked = page.copy()
+        blocked[850:1004, 1310:1547] = 72
+        self.assertIsNone(read_settlement(blocked))
+        # The replay label must veto even if a layer covers the blue button.
+        blocked = sheet.copy()
+        blocked[857:1003, 1280:1829] = pair
+        self.assertIsNone(read_settlement(blocked))
+        page[876:977, 1304:1552] = sheet[876:977, 1304:1552]
+        self.assertEqual(read_settlement(page).action, "再来一场")
+
     def test_pale_title_over_ranking_art_still_requires_both_glyphs_and_button(self):
         band = read(PAGES.parent / "details" / "pale-end.png")
         for name, action in [("ranking", "结算确认"), ("rematch", "再来一场")]:

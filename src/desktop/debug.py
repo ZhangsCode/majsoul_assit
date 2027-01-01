@@ -2,13 +2,17 @@
 
 import json
 import re
+import time
 from collections import Counter, deque
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from queue import Queue, Full
-from threading import Thread
+from queue import Queue, Empty, Full
+from threading import RLock, Thread
 
 import cv2
+
+from .incidents import ClipStore, Watchdog
 
 HOME = Path(__file__).resolve().parents[2] / "local" / "debug"
 LIMIT = 256 * 1024**2
@@ -39,7 +43,33 @@ def masked(image):
         a, b = round(h / 2 + (y - 0.5) * s), round(x)
         pic[max(a, 0) : a + round(s * dy), max(b, 0) : b + round(s * dx)] = 0
     pic[: round(0.031 * s), round(w / 2 - 0.552 * s) : round(w / 2 + 0.552 * s)] = 0
+    _mask_results(pic, h, w, s / 1009)
     return pic
+
+
+def _mask_results(pic, h, w, scale):
+    """Score transfers and the final ranking move names into the middle."""
+
+    def area(x, y, dx, dy):
+        a, b = round(w / 2 + (x - 960) * scale), round(h / 2 + (y - 504.5) * scale)
+        return pic[max(0, b) : b + round(dy * scale), max(0, a) : a + round(dx * scale)]
+
+    if scale < 0.25:
+        return
+    blue, green, red = cv2.split(area(977, 231, 413, 69).astype("int16"))
+    if ((red - green > 38) & (red - blue > 40) & (red > 115)).mean() > 0.36:
+        for x, y in ((806, 153), (928, 364), (1008, 536), (1100, 712)):
+            area(x, y, 506, 92)[:] = 0
+        return
+    centers = ((938, 241), (438, 478), (1375, 478), (938, 721))
+    markers = 0
+    for x, y in centers:
+        blue, green, red = cv2.split(area(x - 104, y - 14, 208, 28).astype("int16"))
+        ink = (red < 47) & (blue < 89) & (green < 58) & (blue > red + 11)
+        markers += int(ink.mean() > 0.56 and (red > 150).mean() > 0.018)
+    if markers >= 3:
+        for x, y in centers:
+            area(x - 165, y - 31, 330, 64)[:] = 0
 
 
 class Archive:
@@ -132,15 +162,19 @@ class Recorder:
         self.store = Archive(home, limit)
         self.queue = Queue(24)
         self.writer = Thread(target=self._run, name="debug-writer", daemon=True)
-        self.writer.start()
+        self.guard = RLock()
         self.seq = self.dropped = self.errors = self.skipped = 0
         self.enabled = False
         self.counts = Counter()
         self.by_engine = Counter()
         self.engine = None
+        self.stalls = Watchdog(ClipStore(home, masked), self._dispatch, self._incident)
+        self.writer.start()
 
     def enable(self, on):
-        self.enabled = on
+        with self.guard:
+            self.stalls.reset("切换 Debug")
+            self.enabled = on
         self.last_frame = self.last_fault = None
         self.watch = self.sample_stamp = None
         self.identity = None
@@ -168,19 +202,65 @@ class Recorder:
                 skipped=self.skipped,
             )
 
+    def trace(self, event, *args):
+        # Never hold the lock while writing files or compressing frames.
+        with self.guard:
+            if self.enabled:
+                getattr(self.stalls, event)(*args)
+
     def _run(self):
         while True:
-            job = self.queue.get()
+            try:
+                job = self.queue.get(timeout=1.0)
+            except Empty:
+                try:
+                    self.trace("check_capture", time.monotonic())
+                except Exception:
+                    self.errors += 1
+                continue
             try:
                 if job is None:
                     return
-                self.store.write(*job)
+                if callable(job):
+                    job()
+                else:
+                    self.store.write(*job)
             except Exception:
                 self.errors += 1
             finally:
                 self.queue.task_done()
 
+    def _dispatch(self, callback, *args):
+        # Leave room for control transitions and receipts if the disk is slow.
+        if callback == self.stalls.clips.push and self.queue.qsize() >= 4:
+            self.skipped += 1
+            return
+        try:
+            self.queue.put_nowait(partial(callback, *args))
+        except Full:
+            self.dropped += 1
+
+    def _incident(self, key, reason, stamp, duration, engine):
+        fields = dict(
+            type=key,
+            reason=reason,
+            engine=engine,
+            duration=round(duration, 3),
+            stamp=round(stamp, 3),
+        )
+        if key == "gap":
+            self._add("gap", **fields)
+            return
+        fields["clip"] = f"{self.store.prefix}-stall-{self.seq + 1:06d}.html"
+        number = self._add("incident", **fields)
+        self.counts["incident"] += 1
+        return dict(fields, number=number, time=datetime.now().isoformat(timespec="seconds"))
+
     def _add(self, kind, images=(), **fields):
+        with self.guard:
+            return self._enqueue(kind, images, fields)
+
+    def _enqueue(self, kind, images, fields):
         self.seq += 1
         row = dict(
             id=self.seq,
@@ -387,7 +467,10 @@ class Recorder:
         )
 
     def clicked(self, label, result):
-        if not self.enabled or result.observation.settlement:
+        if not self.enabled:
+            return
+        if result.observation.settlement:
+            self._add("page", engine=self.engine, label=label)
             return
         if label == "补点舍牌":
             self._add(
@@ -440,7 +523,8 @@ class Recorder:
         if engine not in ORIGINS:
             rate = f"提交 {n}"
         bad = f" · 异常 {self.errors+self.dropped}" if self.errors + self.dropped else ""
-        return f"{label} {rate}  ·  待读 {c['unread']+c['unclear']}{bad}"
+        clips = f"  ·  回放 {c['incident']}" if c["incident"] else ""
+        return f"{label} {rate}  ·  待读 {c['unread']+c['unclear']}{clips}{bad}"
 
     def close(self):
         if self.enabled:

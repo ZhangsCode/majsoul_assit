@@ -1,0 +1,455 @@
+"""Local, opt-in stall evidence. Nothing here can propose or perform an input."""
+
+import base64
+import json
+import re
+import time
+from collections import deque
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import cv2
+from core.contracts import SEATS, unpack
+from execution.visual import turn_timer
+
+NAME = re.compile(r"run-\d{8}-\d{12}-stall-\d{6,}\.html")
+LIMIT = 192 * 1024**2
+PRE = 10.0
+INTERVAL = 0.30
+ENTRY = 3.0
+PAGE_LIMIT = 35.0
+SILENCE = 60.0
+
+
+class ClipStore:
+    """Only called by the debug writer. Keep compressed, masked frames in RAM."""
+
+    def __init__(self, home, mask, limit=LIMIT):
+        self.home = home / "incidents"
+        self.mask, self.limit = mask, limit
+        self.clear()
+
+    def clear(self):
+        self.frames = deque(maxlen=144)
+        self.size = 0
+
+    def push(self, now, image, since, timer):
+        h, w = image.shape[:2]
+        if max(w, h) > 1920:
+            k = 1920 / max(w, h)
+            image = cv2.resize(image, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        ok, data = cv2.imencode(".jpg", self.mask(image), [cv2.IMWRITE_JPEG_QUALITY, 89])
+        if not ok:
+            return
+        while self.frames and self.frames[0][0] < since:
+            self.size -= len(self.frames.popleft()[1])
+        # Thin the timeline rather than losing the lead-in to a long stall.
+        if len(self.frames) == self.frames.maxlen or self.size + len(data) > 32 * 1024**2:
+            self.frames = deque(list(self.frames)[::2], maxlen=self.frames.maxlen)
+            self.size = sum(len(frame) for _, frame, _ in self.frames)
+        self.frames.append((now, data, timer))
+        self.size += len(data)
+
+    def save(self, info, events, end):
+        """Publish once on detection and replace atomically when the tail is ready."""
+        path = self.home / info["clip"]
+        if not NAME.fullmatch(info["clip"]) or not self.frames:
+            return
+        self.home.mkdir(exist_ok=True, parents=True)
+        trigger = info["stamp"]
+        since = info.get("since", trigger - PRE)
+
+        def ms(stamp):
+            return round(1000 * (stamp - trigger))
+
+        frames = [
+            [ms(t), timer, base64.b64encode(data).decode("ascii")]
+            for t, data, timer in self.frames
+            if t >= since
+        ]
+        if not frames:
+            return
+        timeline = [[ms(t), item] for t, item in events if t >= since]
+        payload = json.dumps(
+            dict(info=info, end=end, events=timeline, frames=frames),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).replace("<", r"\u003c")
+        template = Path(__file__).with_name("incident.html").read_text("utf-8")
+        page = template.replace("<!--PAYLOAD-->", payload).encode()
+        if len(page) > self.limit:
+            raise ValueError("异常回放超出空间限制")
+        tmp = NamedTemporaryFile(dir=self.home, prefix=".clip-", delete=False)
+        temp = Path(tmp.name)
+        try:
+            with tmp:
+                tmp.write(page)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+        size = len(page)
+        for file in sorted(self.home.glob("run-*-stall-*.html"), reverse=True):
+            if (
+                file == path
+                or not NAME.fullmatch(file.name)
+                or file.is_symlink()
+                or not file.is_file()
+            ):
+                continue
+            size += file.stat().st_size
+            if size > self.limit:
+                file.unlink(missing_ok=True)
+
+
+class Watchdog:
+    """One foreground interval. Use monotonic time, not the deduplicated JSONL rows."""
+
+    def __init__(self, clips, dispatch, log):
+        self.clips, self.dispatch, self.log = clips, dispatch, log
+        self.events = deque(maxlen=600)
+        self.active = None
+        self.gap = None
+        self._clear()
+
+    def _clear(self):
+        self.events.clear()
+        self.last_frame = self.last_result = self.started = None
+        self.heartbeat = None
+        self.turn = self.last_signal = self.page = self.progress = None
+        self.last_control = self.engine = ""
+        self.recent_press = None
+        self.last_board = self.last_press = self.readback = None
+        self.last_click = ""
+        self._at_table()
+        self.progress_at = self.page_at = None
+        self.fired = set()
+        self.pressed = False
+        self.idle_since = None
+        self.silent_since = None
+
+    def _at_table(self):
+        self.away_at = self.scene_at = self.scene = self.known_page = None
+        self.table_reads = 0
+
+    def _since(self, now):
+        """Keep the transition into a long wait, not just the frozen screen."""
+        if self.active:
+            return self.active["since"]
+        start = self.away_at if self.away_at is not None else self.progress_at
+        if start is None:
+            return now - PRE
+        return min(now - PRE, max(now - PAGE_LIMIT, start) - ENTRY)
+
+    def _event(self, now, **item):
+        self.events.append((now, item))
+        since = self._since(now)
+        while self.events and self.events[0][0] < since:
+            self.events.popleft()
+
+    def _save(self, end):
+        if self.active:
+            self.dispatch(self.clips.save, self.active, list(self.events), end)
+            if end:
+                self.active = None
+
+    def reset(self, reason):
+        if self.last_frame is not None:
+            self._save(reason)
+            self.dispatch(self.clips.clear)
+        self._clear()
+        self.gap = None
+
+    def unavailable(self, now, reason):
+        """Never retain other applications or join clips across a focus change."""
+        if not self.gap:
+            self.reset(reason)
+            self.gap = now, reason
+
+    def blank(self, now):
+        """Keep the last good frames if the *same foreground* client goes dark."""
+        if self.last_frame is None:
+            self.unavailable(now, "牌桌画面不可用")
+        elif now - self.last_frame >= 3:
+            self._trigger(now, "capture", "前台雀魂持续没有可用画面", self.last_frame)
+
+    def control(self, now, note):
+        if note != self.last_control:
+            self.last_control = note
+            self._event(now, control=note)
+
+    def press(self, now, label, tile):
+        self.pressed = True
+        self.recent_press = now
+        self.silent_since = now
+        if self.page == label:
+            # Several result screens share dark backgrounds. Even if the
+            # thumbnail barely changes, start timing the next view here.
+            self.away_at = now
+            self.scene = self.scene_at = None
+        if label in ("舍牌", "补点舍牌", "确认选牌", "立直"):
+            self.last_press = now
+            self.last_click = tile
+        self._event(now, press=label, tile=tile)
+
+    def _trigger(self, now, key, reason, start):
+        if key in self.fired:
+            return
+        self.fired.add(key)
+        # Only one last-resort clip per uninterrupted absence of input. A
+        # more specific alert already has the evidence we would be saving.
+        self.silent_since = None
+        if self.active:
+            self._event(now, alert=reason)
+            self.idle_since = now if key in ("discard", "missed") else None
+            return
+        since = (start if key == "capture" else now) - PRE
+        if key in ("page", "unknown", "table"):
+            since = self._since(now)
+        self.active = self.log(key, reason, now, now - start, self.engine)
+        self.deadline = now + 28
+        self.active["since"] = since
+        self._event(now, alert=reason)
+        self.idle_since = now if key in ("discard", "missed") else None
+        self._save("")
+
+    def check_capture(self, clock):
+        """Only use verified client frames already buffered if the GUI stops."""
+        if self.heartbeat is None or self.active or self.last_frame is None:
+            return
+        late = clock - self.heartbeat
+        if late >= 5:
+            self._trigger(
+                self.last_frame + late, "capture", "前台采样出现间断", self.last_frame
+            )
+
+    def _signal(self, now):
+        if self.turn is None:
+            self.turn = now
+            self.pressed = False
+            self.fired.discard("missed")
+        self.last_signal = now
+
+    def _river(self, now, b, status):
+        """Require two matching river observations. A timeout remains a hypothesis."""
+        if status or b.hand_number is None or b.honba is None or not b.seat or not b.round:
+            return
+        # A warning about an opponent's row is not evidence against our own.
+        if any(w.kind not in ("river", "meld") or w.seat not in (1, 2, 3) for w in b.warnings):
+            return
+        key = b.round, b.hand_number, b.honba, b.seat
+        river = unpack(b.rivers[0])
+        if self.last_board:
+            previous, old, locked, right, start = self.last_board
+            if previous == key and old != river and self.readback != river:
+                # The animation of an arm can shorten or reorder our river for
+                # one frame. Don't lose the last visible draw or click to it.
+                self.readback = river
+                return
+            added = previous == key and len(river) == len(old) + 1 and river[:-1] == old
+            if added and locked and b.riichi[0]:
+                # The client, not the assistant, plays subsequent riichi draws.
+                self.silent_since = now
+            if added and not locked:
+                actual = river[-1]
+                self._event(now, control="自家牌河新增 " + actual)
+                same_right = " · 与最右牌一致" if actual == right else ""
+                if self.last_press is None and not b.riichi[0]:
+                    why = "自家牌河新增弃牌，未记录到舍牌点击"
+                    self.fired.discard("discard")
+                    self._trigger(now, "discard", why + same_right, start)
+                elif self.last_click and self.last_click != actual:
+                    why = f"提交 {self.last_click}，牌河读到 {actual}"
+                    self.fired.discard("discard")
+                    self._trigger(now, "discard", why + same_right, start)
+            if previous != key or old != river or now - start > 35:
+                self.last_press, self.last_click = None, ""
+            elif b.size == 13 and right:
+                # Ignore a brief animation with missing tiles before the river updates.
+                if now - start < 1.5:
+                    return
+        self.readback = None
+        right = unpack(b.hand)[-1] if b.size == 14 else ""
+        self.last_board = key, river, b.riichi[0], right, now
+
+    def _tick(self, now):
+        anchor = self.last_result if self.last_result is not None else self.started
+        if anchor is None:
+            return
+        if now - anchor >= 3:
+            self._trigger(now, "analysis", "持续取到画面，但分析没有返回", anchor)
+        if self.turn is not None:
+            if now - self.last_signal > 1.25:
+                self.turn = None
+                self.fired.discard("turn")
+            elif now - self.turn >= 2.5 and (
+                self.recent_press is None or now - self.recent_press >= 2.5
+            ):
+                message = "点击后仍在等待操作" if self.pressed else "轮到操作，尚未提交"
+                self._trigger(now, "turn", message, self.turn)
+        if self.page_at is not None and self.page != "unknown" and "unknown" not in self.fired:
+            delay, message = {
+                "modal": (5, "弹窗持续遮挡"),
+                "确认再来一场": (15, "确认续局后仍未翻页"),
+            }.get(self.page, (5, f"页面未推进 · {self.page}"))
+            if now - self.page_at >= delay:
+                self._trigger(now, "page", message, self.page_at)
+        # The very same reward screen may alternate between an OCR result,
+        # an unidentified page and a single reading of the table behind it.
+        # Don't give it a new timeout on each label change.
+        if (
+            self.away_at is not None
+            and self.page
+            and not self.fired.intersection({"page", "unknown"})
+        ):
+            delay = 15 if self.known_page == "确认再来一场" else 14
+            if self.scene_at is not None and now - self.scene_at >= delay:
+                name = "弹窗" if self.known_page == "modal" else self.known_page
+                if not name or (self.page == "unknown" and now - self.page_at >= 2):
+                    name = "未识别页面"
+                self._trigger(now, "page", f"画面长时间没有变化 · {name}", self.scene_at)
+            elif now - self.away_at >= PAGE_LIMIT:
+                self._trigger(now, "unknown", "长时间未能回到牌桌", self.away_at)
+        if self.progress_at is not None and self.page is None and now - self.progress_at >= 25:
+            self._trigger(now, "table", "牌山及四家牌河长时间没有进展", self.progress_at)
+        if self.silent_since is not None and now - self.silent_since >= SILENCE:
+            self.fired.discard("idle")
+            self._trigger(now, "idle", "长时间未记录到点击或立直后摸切", self.silent_since)
+        if self.active:
+            if self.idle_since is not None and now - self.idle_since >= 3:
+                self._save("已观察到后续画面")
+            elif now >= self.deadline:
+                self._save("已到录制时限")
+
+    def due(self, now):
+        return self.last_frame is None or now - self.last_frame >= INTERVAL
+
+    def frame(self, now, image, engine):
+        if not self.due(now):
+            return
+        self.engine = engine
+        self.heartbeat = time.monotonic()
+        if self.started is None:
+            self.started = self.silent_since = now
+        if self.gap:
+            start, reason = self.gap
+            if now - start >= 3:
+                self.log("gap", reason, now, now - start, engine)
+            self.gap = None
+        timer = turn_timer(image) is not None
+        # Ignore isolated sparkles. A change of page (e.g. from scores to
+        # rewards) should restart the short wait, even without a known title.
+        if self.away_at is not None:
+            step = max(1, image.shape[0] // 36)
+            scene = cv2.resize(image[::step, ::step], (50, 28))
+            if self.scene is None or cv2.absdiff(scene, self.scene).mean() > 22:
+                self.scene_at = now
+                self.scene = scene
+        if self.last_frame is not None and now - self.last_frame >= 3:
+            if not self.active:
+                self._trigger(now, "capture", "前台采样出现间断", self.last_frame)
+            # No images while the UI stopped. Give the resumed table time to
+            # show its new river before finalizing the file.
+            self.deadline = max(self.deadline, now + 3.5)
+            self._at_table()
+            self.progress_at = self.page_at = None
+            self.progress = self.page = None
+            self.fired.discard("capture")
+            self.last_result = now
+        self.dispatch(self.clips.push, now, image, self._since(now), timer)
+        self.last_frame = now
+        if timer and self.page in (None, "unknown"):
+            self._signal(now)
+        self._tick(now)
+
+    def observe(self, now, stamp, result, frame_id):
+        obs, reply = result.observation, result.reply
+        b = obs.board
+        verified = sorted(obs.layout.verified)
+        live = bool(b and (verified or (b.round and b.seat and b.remaining is not None)))
+        page = (
+            obs.settlement.action
+            if obs.settlement
+            else ("modal" if obs.modal else None if live else "unknown")
+        )
+        prompt = bool(verified or obs.layout.choices or (b and b.actions))
+        draw = bool(live and b.size == 14 and not b.riichi[0])
+        self.last_result = now
+        self.fired.discard("analysis")
+        self._event(
+            now,
+            status=obs.status or ("牌桌" if live else "未识别"),
+            frame=frame_id,
+            delay=round(1000 * (now - stamp)),
+            action=reply.get("action", ""),
+            tile=reply.get("tile", ""),
+            message=str(reply.get("message") or "")[:96],
+            detail=str(reply.get("strategyNote") or reply.get("reason") or "")[:96],
+            warnings=[w.to_wire() for w in b.warnings] if b else [],
+            buttons=verified,
+            choices=[" ".join(c.tiles) for c in obs.layout.choices],
+            incoming=f"{SEATS[b.last.seat]} {b.last.tile}" if b and b.last else "",
+            riichi=bool(b and b.riichi[0]),
+            controller=self.last_control,
+            hand=b.hand if b else "",
+            remaining=b.remaining if b else None,
+            river=b.rivers[0] if b else "",
+            strategy=reply.get("strategy", ""),
+        )
+        changed = False
+        if page != self.page:
+            self.page, self.page_at = page, now if page else None
+        if live:
+            if self.away_at is not None:
+                self.table_reads += 1
+                if self.table_reads >= 2:
+                    self._at_table()
+                    self.fired.difference_update({"page", "unknown"})
+                    changed = True
+            self._river(now, b, obs.status)
+            progress = (
+                b.round,
+                b.hand_number,
+                b.honba,
+                b.remaining,
+                tuple(len(unpack(r)) for r in b.rivers),
+            )
+            if progress != self.progress:
+                self.progress, self.progress_at = progress, now
+                self.fired.discard("table")
+                changed = self.away_at is None
+        else:
+            self.table_reads = 0
+            if self.away_at is None:
+                self.away_at = now
+            # A single misread of another heading cannot re-arm a frozen page.
+            if (
+                page != "unknown"
+                and page != self.known_page
+                and (not self.known_page or now > self.page_at)
+            ):
+                changed = self.known_page is not None
+                self.known_page = page
+                if changed:
+                    if self.fired.intersection({"page", "unknown"}):
+                        self.away_at = self.page_at
+                        self.fired.difference_update({"page", "unknown"})
+                    self.scene_at = now
+            self.progress = self.progress_at = None
+            if obs.settlement:
+                self.last_board = self.last_press = self.readback = None
+                self.last_click = ""
+        if prompt or draw:
+            self._signal(now)
+        elif live and not obs.status and b.size == 13 and self.turn is not None:
+            if not self.pressed and self.last_signal - self.turn >= 1.0:
+                self._trigger(now, "missed", "操作窗口消失，未记录到点击", self.turn)
+            self.turn = None
+            self.fired.discard("turn")
+            changed = True
+        if self.active and self.idle_since is None:
+            if (changed and not (prompt or draw)) or self.active["type"] in (
+                "analysis",
+                "capture",
+            ):
+                self.idle_since = now
+        self._tick(now)

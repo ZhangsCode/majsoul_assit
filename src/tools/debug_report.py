@@ -9,6 +9,7 @@ from pathlib import Path
 from core.contracts import SEATS, unpack
 from core.wire import board_from_state
 from desktop.debug import HOME, ORIGINS, OWN_FILE
+from desktop.incidents import NAME as CLIP_NAME
 
 LOCAL = ("rules", "kobalab", "jianyang", "mortal")
 
@@ -232,12 +233,38 @@ def image_status(row, home):
     return name if path.is_file() and not path.is_symlink() else "图片已轮换或移走"
 
 
+def show_incidents(rows, home=HOME):
+    clips = [r for r in rows if r["kind"] in ("incident", "gap", "page")]
+    if not clips:
+        return
+    print("\n异常回放与结算（编号与 JSONL 一致，时间为本机时间）")
+    pages = Counter(r["label"] for r in clips if r["kind"] == "page")
+    if pages:
+        print("结算点击", "、".join(f"{name} {n} 次" for name, n in pages.items()))
+    for row in clips:
+        label = f"  #{row['id']} {row['time'][11:19]}"
+        if row["kind"] == "page":
+            continue
+        print(f"{label} {row['reason']} · {row['duration']:.1f} 秒")
+        if row["kind"] == "gap":
+            print("    无可用前台画面，未截图")
+            continue
+        name = row.get("clip", "")
+        if CLIP_NAME.fullmatch(name):
+            path = home / "incidents" / name
+            if path.is_file() and not path.is_symlink():
+                print("    双击打开", path)
+                continue
+        print("    回放正在写入、已轮换或未保存")
+
+
 def display(rows, home=HOME):
     selected = engines(rows)
     if not selected:
         print("尚无带引擎标识的牌桌记录。")
     for engine in selected:
         _display(rows, home, engine)
+    show_incidents(rows, home)
 
 
 def _display(rows, home, engine):
@@ -377,6 +404,9 @@ def inspect_case(rows, index):
         row = by_id.get(row.get("frame"))
     if not row:
         raise ValueError("该记录已轮换或编号不存在。")
+    if row["kind"] in ("incident", "gap", "page"):
+        show_incidents([row])
+        return
     print("记录时", row.get("reason", ""), row.get("reply", {}))
     obs = reread(row)
     if obs is None:
@@ -430,9 +460,13 @@ def compare(rows, decide, engine="mortal", reset=None):
             if engine == "jianyang":
                 # Replay each retained state at most once, without reusing
                 # forecasts across a worker change or a recording boundary.
-                if reset and previous >= 0 and any(
-                    r["kind"] in ("start", "stop") or r.get("engine") != engine
-                    for r in rows[previous + 1 : pos]
+                if (
+                    reset
+                    and previous >= 0
+                    and any(
+                        r["kind"] in ("start", "stop") or r.get("engine") != engine
+                        for r in rows[previous + 1 : pos]
+                    )
                 ):
                     reset()
                 for earlier in _forecast_context(rows, pos, previous):
@@ -507,6 +541,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", help="指定 run-年月日-时分秒微秒，默认最近一次")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--clips", action="store_true", help="仅列出异常回放、读屏中断及结算点击")
     mode.add_argument("--case", type=int, help="复查记录编号，按原来选择的内置本地引擎重算")
     mode.add_argument(
         "--compare", action="store_true", help="按原引擎批量重算，跳过云端及自定义引擎"
@@ -515,7 +550,11 @@ def main():
     try:
         prefix, rows = load(run=args.run)
         print(prefix)
-        if args.case is not None:
+        if args.clips:
+            if not any(r["kind"] in ("incident", "gap", "page") for r in rows):
+                print("本次运行还没有异常回放或结算点击。")
+            show_incidents(rows)
+        elif args.case is not None:
             inspect_case(rows, args.case)
         elif args.compare:
             compare_session(rows)

@@ -88,7 +88,11 @@ class TestSession(unittest.TestCase):
             return np.full((540, 960, 3), 180, np.uint8)
 
         self.s = Session(
-            StubPipeline(), self.view, locate=lambda: self.rect, grab=grab, clock=lambda: self.now
+            StubPipeline(),
+            self.view,
+            locate=lambda: self.rect,
+            grab=grab,
+            clock=lambda: self.now,
         )
         self.addCleanup(self.s.close)
 
@@ -131,7 +135,9 @@ class TestSession(unittest.TestCase):
         self.assertEqual(p.findChildren(QComboBox), [p.engine])
         self.assertEqual(p.engine.accessibleName(), "决策引擎")
         self.assertEqual(p.engine.currentText(), "日麻规则")
-        self.assertEqual([b.text() for b in p.findChildren(QPushButton)], ["暂停提示", "退出"])
+        self.assertEqual(
+            [b.text() for b in p.findChildren(QPushButton)], ["暂停提示", "回放目录", "退出"]
+        )
         p.pauseChanged.connect(self.s.set_paused)
         p.toggle.click()
         self.assertFalse(self.s.running)

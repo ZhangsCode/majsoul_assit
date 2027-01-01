@@ -76,6 +76,53 @@ class TestRoundMemory(unittest.TestCase):
         self.assertTrue(log.ordered)
         self.assertIn("确认的自摸牌", journal_text(replace(more, history=log)))
 
+    def test_mid_hand_paid_declaration_survives_its_tile_being_claimed(self):
+        rows = ("1z", "2z", "3z", "6z")
+        drawn = frame(rows, hand=EAST.hand + "4s", remaining=65)
+        self.reader.annotate(drawn, 1)
+        declaration = frame(
+            ("1z4s", *rows[1:]),
+            riichi=(True, False, False, False),
+            riichi_at=(1, None, None, None),
+        )
+        self.reader.annotate(declaration, 2)
+        claimed = frame(
+            rows,
+            remaining=65,
+            points=(24000, 25000, 25000, 25000),
+            riichi_sticks=1,
+            **groups(1, "456s"),
+        )
+        no_payment = replace(claimed, points=EAST.points, riichi_sticks=0)
+        self.assertFalse(self.reader.annotate(no_payment, 3).riichi[0])
+        self.assertFalse(self.reader.annotate(replace(claimed, riichi_sticks=0), 4).riichi[0])
+        paid = self.reader.annotate(claimed, 5)
+        self.assertTrue(paid.riichi[0])
+        self.assertIsNone(paid.riichi_at[0])
+        self.assertIsNone(paid.history.opening)
+        draw = replace(
+            claimed, rivers=("1z", "2z5m", "3z1p", "6z4m"), remaining=62, hand=EAST.hand + "3z"
+        )
+        self.assertTrue(self.reader.annotate(draw, 6).riichi[0])
+        occluded = replace(draw, warnings=(Issue("river", 2),))
+        observed = self.reader.annotate(occluded, 6.5)
+        self.assertTrue(observed.riichi[0])
+        self.assertIsNone(observed.history)
+        self.assertFalse(self.reader.annotate(replace(occluded, hand_number=2), 6.6).riichi[0])
+        self.assertFalse(self.reader.annotate(occluded, 7.5).riichi[0])
+        after = replace(
+            draw,
+            hand=EAST.hand,
+            rivers=("1z3z", *draw.rivers[1:]),
+            riichi=declaration.riichi,
+            riichi_at=declaration.riichi_at,
+        )
+        log = self.reader.annotate(after, 8).history
+        self.assertEqual([e.tiles for e in log.events if e.riichi], ["4s"])
+        self.assertTrue(log.events[-1].tsumogiri)
+        self.reader.clear()
+        self.assertFalse(self.reader.annotate(claimed, 9).riichi[0])
+
     def test_full_wall_with_repeat_frames_and_next_hand(self):
         # Use a real four-copy pool, with one indicator and our 13 tiles reserved.
         deck = unpack(("123456789m123456789p123456789s1234567z") * 4)

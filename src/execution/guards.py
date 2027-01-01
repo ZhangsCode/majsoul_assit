@@ -101,7 +101,61 @@ def _check_menu(marks, center, low_edge, scale):
     need(len(cells) == len(marks) and cells == set(order[: len(marks)]), "检查操作区布局")
 
 
-def table(result: Analysis, width: int, height: int):
+def _covered_river(b, old):
+    """A combination tray covers rows 2+ of our river. Only validate a pending call.
+
+    Never repair the reader's board or use this exception for a new decision.
+    The excess must be entirely explained by re-reading the covered rows.
+    """
+    if not old or old.warnings or old.remaining is None or old.hand_number is None:
+        return False
+    if not any(w.kind == "count" for w in b.warnings):
+        return False
+    rivers = [w for w in b.warnings if w.kind == "river" and w.seat == 0]
+    if (
+        len(rivers) != 1
+        or not rivers[0].indices
+        or min(rivers[0].indices) < 6
+        or any(
+            w.kind not in ("count", "river") or (w.kind == "river" and w.seat != 0)
+            for w in b.warnings
+        )
+    ):
+        return False
+    if (
+        any(
+            getattr(b, k) != getattr(old, k)
+            for k in (
+                "round",
+                "seat",
+                "hand_number",
+                "honba",
+                "remaining",
+                "hand",
+                "melds",
+                "concealed_kan",
+                "dora",
+                "riichi",
+                "calls",
+                "points",
+                "riichi_sticks",
+            )
+        )
+        or b.rivers[1:] != old.rivers[1:]
+    ):
+        return False
+    original, covered = unpack(old.rivers[0]), unpack(b.rivers[0])
+    if len(original) <= 6 or original[:6] != covered[:6]:
+        return False
+    seen = Counter(
+        base(t) for row in (b.hand, b.dora, *b.calls, *b.rivers[1:]) for t in unpack(row)
+    )
+    before = seen + Counter(map(base, original))
+    after = seen + Counter(map(base, covered))
+    return max(before.values()) <= 4 < max(after.values())
+
+
+def table(result: Analysis, width: int, height: int, *, choice_before=None):
     """Only a registered four-player table and a reliable physical row qualify."""
     obs = result.observation
     need(not obs.modal, "等待弹窗关闭")
@@ -130,7 +184,11 @@ def table(result: Analysis, width: int, height: int):
         "手牌张数待核",
     )
     if not WINS.intersection(b.actions):
-        need(b.dora and not any(w.kind in {"dora", "count"} for w in b.warnings), "复核宝牌和张数")
+        clear = not any(w.kind in {"dora", "count"} for w in b.warnings)
+        need(
+            b.dora and (clear or (lay.choices and _covered_river(b, choice_before))),
+            "复核宝牌和张数",
+        )
     s = min(height, width * 9 / 16)
     need(s >= 450 and 0.59 < (width / 2 - boxes[0][0]) / s < 0.755, "等待标准牌桌")
     low_edge = median(y + h for x, y, w, h in boxes)
@@ -223,7 +281,9 @@ def choice_target(lay, keys, width, height):
     edge = median(y for x, y, w, h in lay.boxes)
     need(2 <= len(lay.choices) <= 6, "等待组合菜单")
     for option in lay.choices:
-        need(len(option.tiles) == len(option.boxes) and 1 <= len(option.tiles) <= 4, "组合不完整")
+        need(
+            len(option.tiles) == len(option.boxes) and 1 <= len(option.tiles) <= 4, "组合不完整"
+        )
         for x, y, w, h in option.boxes:
             need(
                 all(type(z) is int for z in (x, y, w, h))

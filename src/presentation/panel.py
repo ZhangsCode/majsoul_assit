@@ -211,7 +211,8 @@ class Panel(QWidget):
         diagnostics = QHBoxLayout()
         self.debug = QCheckBox("Debug 本地记录")
         self.debug.setToolTip(
-            "本次运行记录牌局、决策和异常前后画面，写入 local/debug，约 256 MB 循环覆盖。"
+            "牌局和异常图约 256 MiB。F8 自动时另存卡顿前后回放，约 192 MiB 循环覆盖。"
+            "双击 local/debug/incidents 内的 HTML 可逐帧复查。"
             "仅遮挡常见昵称区域，画面仍可能包含个人信息。请勿直接分享。"
         )
         self.debug_note = label("关闭时不写入调试样本", "history")
@@ -253,9 +254,12 @@ class Panel(QWidget):
         self.toggle.setObjectName("main")
         self.toggle.setCheckable(True)
         self.toggle.toggled.connect(self._pause)
+        self.replays = QPushButton("回放目录")
+        self.replays.setToolTip("打开本机卡顿回放目录。自动打牌会抢回焦点，查看前可按 F8 切回手动。")
         end = QPushButton("退出")
         end.clicked.connect(self.close)
         bottom.addWidget(self.toggle, 2)
+        bottom.addWidget(self.replays, 1)
         bottom.addWidget(end, 1)
         layout.addLayout(bottom)
         self.markers = Markers()

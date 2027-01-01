@@ -136,7 +136,8 @@ def run():
     from desktop.pointer import WindowsPointer
     from desktop.session import Session
     from presentation.panel import Panel
-    from PyQt5.QtCore import Qt, QTimer
+    from PyQt5.QtCore import Qt, QTimer, QUrl
+    from PyQt5.QtGui import QDesktopServices
     from PyQt5.QtWidgets import QApplication, QMessageBox
 
     QApplication.setAttribute(Qt.AA_DisableHighDpiScaling, True)
@@ -174,8 +175,20 @@ def run():
         session = Session(
             build_pipeline(config), panel, player=player, debug=debug, refocus=request_focus
         )
-        panel.debug.toggled.connect(debug.enable)
+        panel.debug.toggled.connect(session.set_debug)
         panel.debug.setChecked(options.debug)
+
+        def open_replays():
+            home = debug.stalls.clips.home
+            try:
+                home.mkdir(exist_ok=True, parents=True)
+                if QDesktopServices.openUrl(QUrl.fromLocalFile(str(home))):
+                    return
+            except OSError:
+                pass
+            QMessageBox.warning(panel, "无法打开回放目录", str(home))
+
+        panel.replays.clicked.connect(open_replays)
         player.clicked.connect(debug.clicked)
         stats = QTimer(panel)
         stats.timeout.connect(

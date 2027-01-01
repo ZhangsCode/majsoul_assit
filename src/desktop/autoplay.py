@@ -22,6 +22,7 @@ SAMPLE_MS = 225
 class Autoplay(QObject):
     changed = pyqtSignal(bool, str)
     clicked = pyqtSignal(str, object)
+    pressed = pyqtSignal(str, str)
 
     def __init__(
         self, pointer: Pointer, *, locate=foreground, grab=capture, clock=time.monotonic
@@ -218,6 +219,9 @@ class Autoplay(QObject):
             if not self.pointer.click(rect, step.point):
                 self._miss(step, "鼠标或窗口有变化，重新定位")
                 return
+            # Unlike a decision receipt, this includes a second physical press.
+            label = "确认选牌" if step.confirm and not step.retry else step.label
+            self.pressed.emit(label, step.move.tile if step.kind == "hand" else "")
             self.blocked = None
             self.planner.sent(step, self.clock())
             if not step.confirm or step.retry:

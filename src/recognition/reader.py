@@ -235,14 +235,15 @@ class TableReader:
         )
         # A missed action highlight prevents a decision. It does not erase a
         # clear river observed just before another player claims its last tile.
-        if trustworthy_tiles:
+        # A floating combination tray hides our lower river. Its temporary
+        # readings must not rewrite the journal before the call resolves.
+        if trustworthy_tiles and not data["choices"] and not data["choice_uncertain"]:
             if not status:
                 board = self._confirm_river(board, stamp, frame, data)
             motion = DiscardMotion(frame, history, data) if history else None
-            log = self.memory.observe(
+            board = self.memory.annotate(
                 board, stamp, separated=separate_draw(boxes), boxes=boxes, motion=motion
             )
-            board = replace(board, history=log)
         layout = Layout(
             boxes,
             marks,

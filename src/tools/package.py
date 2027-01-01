@@ -106,6 +106,7 @@ def files():
             file.suffix
             in {".py", ".md", ".js", ".npz", ".png", ".svg", ".json", ".cs", ".ps1", ".txt"}
             or file.name.startswith("LICENSE")
+            or file == ROOT / "desktop/incident.html"
             or file == ROOT / "VERSION"
             or file.relative_to(ROOT).as_posix() == "recognition/ocr/LocalOcr.exe"
         ):

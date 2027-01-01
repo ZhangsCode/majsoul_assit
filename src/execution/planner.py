@@ -122,6 +122,7 @@ class Step:
             self.label,
             self.index,
             m.action,
+            m.strategy if self.kind == "hand" else "",
             m.used if call else m.indices,
             m.tile,
             m.follow,
@@ -483,8 +484,23 @@ class Planner:
             )
             need(result.reply.get("ok") and result.reply.get("action") == "打", "等待舍牌复核")
             i = m.indices[0]
-            if m.action == "打":
-                need(result.reply.get("tile") == m.tile, "前后建议不同")
+            if m.action == "打" and result.reply.get("tile") != m.tile:
+                # A rule-engine veto on riichi can disappear after passing.
+                # A different discard is a fresh decision, never a retry of
+                # the old plan. Require an unchanged, fully identified draw.
+                need(
+                    step.label == "过"
+                    and set(old.actions) <= {"过", "立直", "杠"}
+                    and m.strategy
+                    and result.reply.get("strategy")
+                    and b.hand_number is not None
+                    and b.honba is not None
+                    and b.remaining is not None
+                    and not b.warnings
+                    and replace(b, actions=old.actions, history=old.history) == old,
+                    "前后建议不同",
+                )
+                return replace(self._ordinary(result, b, lay), retry_eligible=False)
             # A pass hides the optional buttons but preserves the strategy
             # behind the discard. A real reach selection must never retry
             # flat, nor may a different copy or engine inherit that right.
@@ -582,7 +598,13 @@ class Planner:
                 self.interrupt("上一步未确认，复核当前牌桌")
         width, height = size
         try:
-            b, lay = table(result, width, height)
+            prior = self.pending.step if self.pending else None
+            choice_before = (
+                prior.move.before
+                if prior and prior.kind == "button" and prior.move.action in CALLS
+                else None
+            )
+            b, lay = table(result, width, height, choice_before=choice_before)
             self.last_page = None
             step = self._selection(result, b, lay, stamp, pointer_clear)
             if step is None and self.pending and self.pending.can_confirm and age >= SELECT_MIN:
@@ -663,6 +685,9 @@ class Planner:
                 if group.boxes[0] == candidate.box:
                     return replace(result, selection=group, continuation=True)
         if candidate is not None and candidate.kind == "hand" and self.pending:
+            prior = self.pending.step
+            if prior.label == "过" and prior.move.tile != candidate.move.tile:
+                return result
             b = result.observation.board
             if b and candidate.move.before == b:
                 bonus = {

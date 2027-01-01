@@ -94,6 +94,26 @@ class _Page:
             fill = (r > 178) & (g > 136) & (g - b > 40) & (r > b + 64)
         return fill.mean() > 0.69
 
+    def _dim_hand(self, u, y, dx, dy):
+        """A dimmed tile can extend behind the empty rematch slot.
+
+        Require the same neutral paper above and below the button strip.
+        A blue button, a bright label or an isolated rectangle cannot qualify.
+        """
+        strip = self.image[y - 2 * dy : y + 2 * dy, u - dx : u + dx]
+        if strip.shape[:2] != (4 * dy, 2 * dx):
+            return False
+        middle = strip[dy : 3 * dy]
+        bright = middle.max(axis=2) > 67
+        if middle.max() > 84 or (np.ptp(middle, axis=2)[bright] > 18).mean() > 0.06:
+            return False
+        paper = (strip.min(axis=2) >= 48) & (np.ptp(strip, axis=2) <= 16)
+        border = max(2, dy // 2)
+        columns = (paper[:border].mean(axis=0) > 0.35) & (paper[-border:].mean(axis=0) > 0.35)
+        return bool(
+            0.12 < columns.mean() < 0.96 and bright[:, columns].sum() >= 0.76 * bright.sum()
+        )
+
     def read(self):
         # The two headings overlap in screen space. Always inspect the upper layer first.
         band, _, _ = self.region(960, 232, 183, 74)
@@ -135,7 +155,9 @@ class _Page:
         u = x - round(265 * self.scale)
         dx, dy = round(108 * self.scale), round(28 * self.scale)
         neighbor = self.image[y - dy : y + dy, u - dx : u + dx]
-        if not neighbor.size or (neighbor.max(axis=2) > 67).mean() > 0.12:
+        if not neighbor.size or (
+            (neighbor.max(axis=2) > 67).mean() > 0.12 and not self._dim_hand(u, y, dx, dy)
+        ):
             return None
         if self.locate("replay", 1761, 122, radius=110, minimum=0.68):
             return None

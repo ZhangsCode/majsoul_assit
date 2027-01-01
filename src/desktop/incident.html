@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>异常回放 · majsoul_assit</title>
+<style>
+* { box-sizing:border-box }
+body { background:#10181b; color:#edf5f3; font:14px "Microsoft YaHei UI",sans-serif; margin:0;
+  --teal:#59ddbb; --muted:#a5babd; --warn:#ffca83; --rule:1px solid #324145; color-scheme:dark }
+main { max-width:1650px; padding:clamp(16px,2.6vw,44px); margin:auto }
+header,.row,footer,nav { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+header,footer { justify-content:space-between; color:var(--muted); font-size:13px }
+header b { color:var(--teal); letter-spacing:.04em }
+h1 { font-size:clamp(20px,2vw,30px); margin:22px 0 8px; line-height:1.35 }
+#subtitle { color:var(--muted); margin:0 0 24px }
+article { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,24%); gap:24px }
+section { min-width:0 }
+#screen { background:black; display:grid; align-items:center; border-radius:12px; overflow:hidden }
+img { width:100%; max-height:65vh; display:block; object-fit:contain }
+nav { margin:16px 0 12px; gap:8px }
+button,select,a { font:inherit; color:inherit; border:var(--rule); border-radius:7px; padding:7px 12px;
+  background:#1a272b; cursor:pointer; text-decoration:none }
+button:hover,select:hover,a:hover { background:#274145 }
+#play { min-width:72px; background:var(--teal); color:#092821; border-color:transparent; font-weight:bold }
+#go { color:var(--warn) }
+#time,#idx,time { font:14px Consolas,monospace }
+#idx { color:var(--muted); margin-left:auto }
+.track { position:relative; padding:8px 0; margin:0 6px 16px }
+input { width:100%; margin:0; accent-color:var(--teal); cursor:pointer }
+#pin { position:absolute; top:1px; bottom:2px; width:2px; background:var(--warn); pointer-events:none }
+#facts { border-top:var(--rule); padding:14px 0; display:grid; gap:10px 24px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+#facts div { display:flex; gap:12px; overflow-wrap:anywhere; line-height:1.45 }
+#facts span { color:var(--muted); flex:none }
+aside { display:flex; flex-direction:column; min-height:240px }
+aside .row { justify-content:space-between; padding:0 2px 12px; border-bottom:var(--rule) }
+#count { color:var(--muted); font-size:12px }
+#events { position:relative; height:0; flex:auto; overflow:auto; scrollbar-width:thin; scrollbar-color:#41565b transparent }
+#events button { display:flex; gap:12px; width:100%; text-align:left; align-items:baseline; padding:11px 7px;
+  border:0; border-bottom:var(--rule); border-radius:0; background:transparent; line-height:1.5; overflow-wrap:anywhere }
+#events button:hover,#events .focus { background:#203335 }
+time { color:var(--muted); min-width:56px; font-size:12px }
+.hit { color:var(--teal) }
+.alert { color:var(--warn) }
+footer { border-top:var(--rule); padding-top:16px; margin-top:18px; font-size:12px }
+@media(max-width:950px){ article {grid-template-columns:1fr} aside{height:300px} }
+@media(max-width:640px){ #facts{grid-template-columns:1fr} #idx{display:none} nav{font-size:12px} }
+</style>
+<main>
+  <header><b>majsoul_assit　/　异常回放</b><span id="date"></span></header>
+  <h1 id="reason"></h1><p id="subtitle"></p>
+  <article>
+    <section>
+      <div id="screen"><img id="frame" alt="雀魂客户区连续截图"></div>
+      <nav>
+        <button id="play" title="空格">播放</button>
+        <button id="prev" title="左方向键">上一帧</button><button id="next" title="右方向键">下一帧</button>
+        <button id="go">定位异常</button>
+        <select id="speed" aria-label="回放速度">
+          <option value=".5">0.5 ×</option><option value="1" selected>1 ×</option><option value="2">2 ×</option>
+        </select>
+        <span id="idx"></span><strong id="time"></strong>
+      </nav>
+      <div class="track"><input type="range" id="seek" aria-label="选择画面" min="0" value="0"><i id="pin"></i></div>
+      <div id="facts"></div>
+    </section>
+    <aside><div class="row"><b>操作时间线</b><span id="count"></span></div><div id="events"></div></aside>
+  </article>
+  <footer><span>仅存本机 · 画面可能含个人信息 · 点击记录不代表游戏已接受</span>
+    <span>空格播放或暂停　← → 逐帧查看</span><a id="save" download>保存当前帧</a></footer>
+</main>
+<script id="data" type="application/json"><!--PAYLOAD--></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {info,frames,events,end} = JSON.parse($("data").textContent);
+const engines = {jianyang:"JianYangAI",mortal:"Mortal 本地",rules:"日麻规则",kobalab:"Kobalab",akagi:"Akagi"};
+const areas = {river:"牌河",meld:"副露",count:"可见张数",hand:"手牌",dora:"宝牌指示牌",redKan:"暗杠赤五"};
+function warnings(e) {
+  return (e.warnings || []).map(w => {
+    const seat = ["自家","下家","对家","上家"][w.seat] || "";
+    const positions = (w.indices || []).map(j=>j+1).join("、");
+    return seat + (areas[w.kind] || w.kind) + (positions ? " 第"+positions+"张" : "");
+  }).join("，");
+}
+const secs = ms => (ms>0?"+":"") + (ms/1000).toFixed(2)+"s";
+const at = t => {
+  const i = frames.findIndex(f => f[0] >= t);
+  return i < 0 ? frames.length-1 : i;
+};
+const marker = info.type==="capture" ? Math.max(0,frames.filter(f=>f[0]<=0).length-1) : at(0);
+const rail = $("events"), seek = $("seek");
+let i = marker, handle = 0;
+$("date").textContent = info.time.replace("T","  ") + "　#" + info.number;
+$("reason").textContent = info.reason;
+$("subtitle").textContent = [engines[info.engine] || info.engine, "触发前已等待 "+info.duration.toFixed(1)+" 秒",
+  frames.length+" 帧",end || "触发时快照，稍后重新打开查看后续"].join("　·　");
+seek.max = frames.length - 1;
+$("pin").style.left = (100 * marker / Math.max(1,frames.length-1)) + "%";
+let hits = 0, prior = "";
+const items = [];
+for (const [stamp,e] of events) {
+  const label = e.press ? "点击"+e.press+" "+e.tile : e.alert || e.control ||
+    [e.status,(e.buttons||[]).join("、"),e.action && "建议"+e.action,e.tile,e.message!==e.status && e.message].filter(Boolean).join(" ");
+  if (e.press) hits++;
+  if (!e.alert && !e.press && label === prior) continue;
+  prior = label;
+  const el = document.createElement("button"), time = document.createElement("time");
+  time.textContent = secs(stamp);
+  el.append(time, document.createTextNode(label));
+  el.className = e.alert ? "alert" : e.press ? "hit" : "";
+  el.onclick = () => jump(e.alert && stamp===0 ? marker : at(stamp));
+  items.push({el,stamp});
+  rail.append(el);
+}
+$("count").textContent = "已记录 "+hits+" 次点击";
+function render(n) {
+  i = Math.max(0,Math.min(n,frames.length-1));
+  const [t,timer,data] = frames[i];
+  $("frame").src = "data:image/jpeg;base64," + data;
+  $("save").href = $("frame").src;
+  $("save").download = "stall-" + info.number + "-" + i + ".jpg";
+  $("time").textContent = secs(t);
+  $("idx").textContent = (i+1)+" / "+frames.length;
+  seek.value = i;
+  let last, e = {}, control = "", click = "";
+  const until = i === frames.length-1 ? Infinity : i === marker ? Math.max(0,t) : t;
+  for (const [ms,row] of events) {
+    if (ms > until) break;
+    if (row.status) {
+      e = row;
+      if (row.controller) control = row.controller;
+    }
+    if (row.control) control = row.control;
+    if (row.press) click = row.press+" "+row.tile+"  "+secs(ms);
+  }
+  for (const item of items) {
+    item.el.classList.remove("focus");
+    if (item.stamp<=until) last = item.el;
+  }
+  if (last) {
+    last.classList.add("focus");
+    rail.scrollTop = last.offsetTop - rail.clientHeight * .48;
+  } else rail.scrollTop = 0;
+  $("facts").replaceChildren();
+  const facts = [
+    ["最近识别", [e.status,e.frame?"#"+e.frame:"",e.delay>=0?e.delay+" ms":""].filter(Boolean).join(" · ")],
+    ["控制",control],["建议",[e.action,e.tile,e.strategy].filter(Boolean).join(" ") || e.message],
+    ["上次点击",click],["手牌",e.hand],["自家牌河",[e.river,e.riichi && "已立直"].filter(Boolean).join(" · ")],
+    ["余牌",e.remaining],["加时数字",timer ? "可见" : "未检出"],
+    ["来牌与组合",[e.incoming,...(e.choices || [])].filter(Boolean).join(" / ")],
+    ["待核区域",warnings(e)],["决策说明",e.detail]
+  ];
+  for (const [key,value] of facts) {
+    if (!value && ["来牌与组合","待核区域","决策说明"].includes(key)) continue;
+    const div = document.createElement("div"), label = document.createElement("span");
+    label.textContent = key;
+    div.append(label, document.createTextNode(value == null || value==="" ? "—" : value));
+    $("facts").append(div);
+  }
+}
+function pause() { clearTimeout(handle); handle = 0; $("play").textContent = "播放"; }
+function jump(n) { pause(); render(n); }
+function advance() {
+  if (i >= frames.length-1) return pause();
+  $("play").textContent = "暂停";
+  const dt = Math.min(1800,frames[i+1][0]-frames[i][0]);
+  handle = setTimeout(() => { render(i+1); advance(); }, dt / +$("speed").value);
+}
+function toggle() {
+  if (handle) return pause();
+  if (i === frames.length-1) render(0);
+  advance();
+}
+$("go").onclick = () => jump(marker);
+$("prev").onclick = () => jump(i-1);
+$("next").onclick = () => jump(i+1);
+$("play").onclick = toggle;
+seek.oninput = () => jump(+seek.value);
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || !["Space","ArrowLeft","ArrowRight"].includes(e.code)) return;
+  e.preventDefault();
+  if (e.code==="Space") toggle();
+  else jump(i + (e.code==="ArrowLeft"?-1:1));
+});
+render(marker);
+</script>
+</html>

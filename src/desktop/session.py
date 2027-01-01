@@ -44,6 +44,8 @@ class Session(QObject):
         self.debug = debug
         if player is not None:
             player.changed.connect(self._mode)
+            if hasattr(player, "pressed"):
+                player.pressed.connect(self._pressed)
         self.locate = locate
         self.refocus = refocus
         self.focus_at = None
@@ -81,24 +83,63 @@ class Session(QObject):
         self.guard.start(CHECK_MS)
         self.tick.start(SAMPLE_MS)
 
+    @property
+    def watching(self):
+        return bool(
+            self.debug
+            and self.debug.enabled
+            and self.player
+            and self.player.active
+            and not self.closing
+            and self.running
+            and not self.switching
+        )
+
+    def _trace(self, event, *args):
+        # Diagnostics must never prevent a press or keep an expired frame alive.
+        if self.watching:
+            try:
+                self.debug.trace(event, *args)
+            except Exception:
+                self.debug.errors += 1
+
+    def _pressed(self, label, tile):
+        self._trace("press", self.clock(), label, tile)
+
+    def _capture_trace(self, stamp, image):
+        if self.watching:
+            config = getattr(getattr(self.pipeline, "engine", None), "config", None)
+            self._trace("frame", stamp, image, getattr(config, "key", ""))
+
+    def _sync_recording(self):
+        enabled = self.recording or self.watching
+        if enabled and not self.record.isActive():
+            self.record.start(self.clip.interval_ms)
+        elif not enabled:
+            self.record.stop()
+
+    def set_debug(self, enabled):
+        self.debug.enable(enabled)
+        self._sync_recording()
+
     def set_recording(self, enabled):
         if self.closing or self.recording == enabled:
             return
+        self._trace("reset", "切换去反光")
         self.recording = enabled
         self.hold_input("复核当前牌桌")
         self.invalidate()
-        if enabled:
-            self.record.start(self.clip.interval_ms)
-        else:
-            self.record.stop()
+        self._sync_recording()
         if self.running and self.target:
             self.retry.start(1)
 
     def capture_extra(self):
         # Capture only. Recognition still runs once per normal analysis tick.
-        if self.closing or not self.recording or not self.running or self.switching:
+        if self.closing or not self.running or self.switching:
             return
-        if not self.clip.due(self.clock()):
+        now = self.clock()
+        extra = self.watching and self.debug.stalls.due(now)
+        if not extra and not (self.recording and self.clip.due(now)):
             return
         rect = self.target
         if not rect or (self.player is not None and self.player.busy):
@@ -111,16 +152,23 @@ class Session(QObject):
             image = self.grab(rect)
         except Exception:
             image = None
-        if self.locate() != rect or image is None or not np.any(image[::45, ::45] > 55):
-            self.clip.clear()
+        if self.locate() != rect:
+            self.review()
             return
-        self.clip.push(stamp, image)
+        if image is None or not np.any(image[::45, ::45] > 55):
+            self.clip.clear()
+            self._trace("blank", stamp)
+            return
+        self._capture_trace(stamp, image)
+        if self.recording:
+            self.clip.push(stamp, image)
 
     def switch_engine(self, key, engine):
         """Invalidate old advice immediately and warm the new engine off the UI thread."""
         if self.closing or self.switching:
             engine.close()
             return
+        self._trace("reset", "切换引擎")
         self.switching = True
         self.hold_input("切换决策引擎")
         self.invalidate()
@@ -145,6 +193,9 @@ class Session(QObject):
                 self.retry.start(1)
 
     def _mode(self, active, note):
+        if not self.recording:
+            self._sync_recording()
+        self._trace("control", self.clock(), note)
         interval = AUTO_MS if active else SAMPLE_MS
         if self.tick.interval() != interval:
             self.tick.setInterval(interval)
@@ -153,6 +204,7 @@ class Session(QObject):
     def set_automatic(self, enabled):
         if self.closing or self.player is None or self.player.active == enabled:
             return
+        self._trace("reset", "切换手动")
         self.invalidate()
         self.focus_at = None
         if enabled:
@@ -201,7 +253,10 @@ class Session(QObject):
     def set_paused(self, paused):
         if self.closing:
             return
+        self._trace("reset", "已暂停")
         self.running = not paused
+        if not self.recording:
+            self._sync_recording()
         self.focus_at = None
         if paused:
             self.hold_input("已暂停，继续后恢复")
@@ -233,6 +288,10 @@ class Session(QObject):
         if self.player is not None:
             self.player.review(rect)
         if rect != self.target:
+            if not rect:
+                self._trace("unavailable", self.clock(), "雀魂离开前台")
+            elif self.target and rect != self.target:
+                self._trace("reset", "客户区变化")
             self.target = rect
             changed = bool(
                 rect and self.last_window is not None and rect[0] != self.last_window
@@ -262,13 +321,18 @@ class Session(QObject):
             frame = self.grab(rect)
         except Exception:
             frame = None
+        if self.locate() != rect:
+            self.review()
+            return
         if frame is None or not np.any(frame[::45, ::45] > 55):
+            self._trace("blank", stamp)
             if self.debug is not None:
                 self.debug.fault("牌桌画面不可用")
             self.hold_input("等待牌桌可见")
             self.invalidate()
             self.view.status("未能读取可见牌桌", "请保持窗口可见，并完整放在一台显示器内。")
             return
+        self._capture_trace(stamp, frame)
         self.pending = True
         analyze_clip = getattr(self.pipeline, "process_clip", None)
         history = self.clip.recent(stamp) if self.recording and analyze_clip else ()
@@ -342,6 +406,7 @@ class Session(QObject):
                 self.debug.fault("画面过期")
             self.hold_input("画面过期，等待重读")
             self.invalidate()
+            self.review()
             return
         if future.exception():
             if self.debug is not None:
@@ -386,6 +451,7 @@ class Session(QObject):
             and isinstance(result, Analysis)
             and source
         ):
+            previous_id = self.debug.seq
             self.debug.record(
                 engine,
                 original,
@@ -395,6 +461,10 @@ class Session(QObject):
                 automatic=bool(self.player and self.player.active),
                 control=getattr(getattr(self.player, "planner", None), "note", ""),
             )
+            row = self.debug.last_frame
+            if row is None or row <= previous_id:
+                row = None
+            self._trace("observe", self.clock(), stamp, result, row)
         self.view.present(rect, result)
 
     def close(self):

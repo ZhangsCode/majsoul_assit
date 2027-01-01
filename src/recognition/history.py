@@ -265,6 +265,7 @@ class RoundMemory:
     def clear(self):
         self.key = None
         self.previous = None
+        self.entry_score = None
         self.stamp = None
         self.log = RoundLog()
         self.next_seat = None
@@ -273,6 +274,56 @@ class RoundMemory:
         self.draw_hand = None
         self.draw_boxes = ()
         self.pending_motion = None
+
+    def _claimed_reach(self, board, events):
+        """Verify the declaration, the actual call and the paid stick independently.
+
+        We may attach after the deal. A reliable earlier scoreboard is enough
+        to check a payment, but cannot substitute for an opening hand.
+        """
+        if not self.entry_score or not board or not board.points or board.riichi_sticks is None:
+            return set()
+        points, sticks = self.entry_score
+        paid = [p - q for p, q in zip(points, board.points)]
+        if not all(
+            delta in (0, 1000) for delta in paid
+        ) or board.riichi_sticks - sticks != paid.count(1000):
+            return set()
+        return {
+            e.seat
+            for e, call in zip(events, events[1:])
+            if e.kind == "discard"
+            and e.riichi
+            and paid[e.seat] == 1000
+            and call.kind == "call"
+            and call.source == e.seat
+            and call.taken == e.tiles
+        }
+
+    def annotate(self, b, stamp, **evidence):
+        """The flag represents a paid reach. Its visible marker can be absent."""
+        log = self.observe(b, stamp, **evidence)
+        flags = b.riichi
+        if log:
+            paid = self._claimed_reach(b, log.events)
+            if paid:
+                flags = tuple(flag or i in paid for i, flag in enumerate(flags))
+        elif (
+            not b.riichi[0]
+            and not b.actions
+            and self.previous
+            and b.dora
+            and _identity(b) == self.key
+            and b.remaining is not None
+            and self.previous.remaining - 1 <= b.remaining <= self.previous.remaining
+            and b.calls == self.previous.calls
+            and 0 <= stamp - self.stamp <= 1.25
+            and 0 in self._claimed_reach(b, self.log.events)
+        ):
+            # A passing arm can hide another river for one frame. Only veto
+            # our own discard. Never create a prompt or repair the journal.
+            flags = (True, *flags[1:])
+        return replace(b, history=log, riichi=flags)
 
     def observe(self, b: Board, stamp: float, *, separated=False, boxes=(), motion=None):
         # The entire identity must be visible. An interrupted frame is omitted,
@@ -373,6 +424,13 @@ class RoundMemory:
         opening = self.log.opening
         if not opening and not events:
             opening = _opening(b, separated)
+        if (
+            self.entry_score is None
+            and b.points
+            and b.riichi_sticks is not None
+            and sum(b.points) + 1000 * b.riichi_sticks == 100000
+        ):
+            self.entry_score = b.points, b.riichi_sticks
         if self.pending_motion and motion and not calls and not sum(counts):
             at, seat, pos, seen = self.pending_motion
             if 0 < stamp - seen < 0.45:
@@ -384,18 +442,7 @@ class RoundMemory:
         # and the riichi marker can arrive a frame after the discard itself.
         # If the declaration tile was taken, the next discard is also laid
         # sideways. The declaration itself remains on the *claimed* tile.
-        moved_reach = {
-            e.seat
-            for e, call in zip(events, events[1:])
-            if e.kind == "discard"
-            and e.riichi
-            and call.kind == "call"
-            and call.source == e.seat
-            and call.taken == e.tiles
-            and opening
-            and (b.points or (old and old.points))
-            and opening.points[e.seat] - (b.points or old.points)[e.seat] == 1000
-        }
+        moved_reach = self._claimed_reach(b if b.points else old, events)
         for i in range(4):
             self.live[i] = self.live[i][: starts[i]]
             index = b.riichi_at[i] if b.riichi_at else None
