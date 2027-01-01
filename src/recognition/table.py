@@ -264,6 +264,39 @@ def _far_numeral(im, box, shear, bonus):
     return (code, min(hits)) if len(hits) >= 2 else None
 
 
+def _pointer_man(face):
+    """Check an exposed black numeral above a partly covered red 萬.
+
+    The pointer below a left-side discard becomes a yellow patch on the
+    lower left after rotation. Never infer a five from its numeral alone.
+    """
+    b, g, r = face.astype(np.int16).transpose(2, 0, 1)
+    gold = (g > 211) & (g - b > 40) & (r > 105)
+    if not 0.045 < gold.mean() < 0.17:
+        return None
+    y, x = np.where(gold)
+    h, w = gold.shape
+    if not (
+        y.min() > 0.48 * h
+        and x.max() < 0.68 * w
+        and 0.24 * w < np.ptp(x) < 0.54 * w
+        and np.ptp(y) > 0.28 * h
+    ):
+        return None
+    red = (r - g > 52) & (g < 145)
+    # Require exposed red strokes both above and below the arrow tip.
+    if any(part.mean() < 0.025 for part in np.array_split(red[h // 2 :], 2)):
+        return None
+    views = (face, face[1:-2, 2:-1], face[2:-1, 1:-2])
+    digits = [_man_evidence(v) for v in views]
+    if not all(digits):
+        return None
+    code = digits[0][0]
+    if code == "5m" or any(n != code or q < 0.82 or gap < 0.20 for n, q, gap in digits):
+        return None
+    return code, round(min(q for _, q, _ in digits), 3)
+
+
 def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
     # The four rows follow a slight perspective. Project side columns back
     # onto a straight line before sorting each player's discards.
@@ -271,6 +304,7 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
     boxes = river_grid(im, boxes, scale, top)
     im = clear_river_marks(im, history, boxes, scale, top)
     buckets = [[], [], [], []]
+    weak_left = {}
     center = im.shape[1] / 2
     for box in boxes:
         x, y, w, h = box
@@ -371,10 +405,23 @@ def _rivers(im, boxes, scale, top, warnings, bonus=(), history=()):
             if reflected is None and seat == 2 and name.endswith("m"):
                 reflected = _far_numeral(source, cut, shear, bonus)
             name, score = reflected or (name, score)
+        if seat == 3 and not sideways and score < 0.54 and not name.startswith("0"):
+            weak_left[tuple(box)] = face
         buckets[seat].append((rank, name, score, sideways, box))
     rivers, riichi = [], []
     for seat, rows in enumerate(buckets):
         rows.sort(key=lambda t: t[0])
+        # Only the previous cell directly above the new discard can be
+        # hidden by this pointer. Keep the response tile independent.
+        if seat == 3 and len(rows) >= 2 and weak_left:
+            rank, _, _, sideways, box = rows[-2]
+            column, y = rank
+            last_column, last_y = rows[-1][0]
+            face = weak_left.get(tuple(box))
+            if face is not None and column == last_column and 0.022 < last_y - y < 0.056:
+                marked = _pointer_man(face)
+                if marked:
+                    rows[-2] = (rank, *marked, sideways, box)
         seq = [r[1] for r in rows]
         rivers.append(seq)
         riichi.append(any(r[3] for r in rows))

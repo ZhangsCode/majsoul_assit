@@ -43,6 +43,56 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+    def test_pointer_on_previous_nine_keeps_the_incoming_eight(self):
+        from recognition.table import _boxes, _rivers
+
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        raw[259:356, 562:655] = fixture("pointer-9m")
+        widths = (
+            640,
+            720,
+            768,
+            800,
+            854,
+            896,
+            920,
+            960,
+            1024,
+            1152,
+            1280,
+            1366,
+            1440,
+            1600,
+            1920,
+            2560,
+            3840,
+        )
+        for width in widths:
+            k = width / 1920
+            im = cv2.resize(raw, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+            issues = []
+            rivers, _, _, _ = _rivers(im, _boxes(im), 1010.264 * k, -1.182 * k, issues)
+            self.assertEqual(rivers[3], ["9m", "8p"], width)
+            self.assertFalse(issues, width)
+        # Without the new discard this is the last cell. It must remain
+        # unresolved even when the penultimate-cell check would succeed.
+        raw[311:] = 0
+        issues = []
+        _rivers(raw, _boxes(raw), 1010.264, -1.182, issues)
+        self.assertEqual(issues, [Issue("river", 3, (0,))])
+
+    def test_arrow_alone_does_not_identify_a_man_tile(self):
+        from recognition.table import _orient, _pointer_man
+
+        face = _orient(fixture("pointer-9m"), (20, 13, 69, 33), -3, -0.1734, pad=0.04)
+        self.assertEqual(_pointer_man(face)[0], "9m")
+        b, g, r = face.astype(np.int16).transpose(2, 0, 1)
+        for missing in (r - g > 30, (g > 211) & (g - b > 40), np.s_[:37], np.s_[56:]):
+            damaged = face.copy()
+            damaged[missing] = 215
+            self.assertIsNone(_pointer_man(damaged))
+        self.assertIsNone(_pointer_man(np.rot90(face, 2)))
+
     def test_late_river_and_pulsing_pointer_at_different_scales(self):
         from recognition.table import _boxes, _rivers
 
