@@ -93,6 +93,24 @@ def _send(flag):
     return USER.SendInput(1, ctypes.byref(packet), ctypes.sizeof(packet)) == 1
 
 
+def press(duration):
+    """Always release even on an interrupted hold or a failed SendInput."""
+    if not _send(win32con.MOUSEEVENTF_LEFTDOWN):
+        return False
+    released = False
+    try:
+        if duration:
+            time.sleep(duration)
+    finally:
+        try:
+            released = _send(win32con.MOUSEEVENTF_LEFTUP)
+        finally:
+            if not released:
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                raise OSError("鼠标释放状态待确认")
+    return True
+
+
 class WindowsPointer:
     def __init__(self):
         self.hotkey = ToggleKey()
@@ -167,23 +185,21 @@ class WindowsPointer:
         )
 
     def click(self, rect, point):
+        return self._click(rect, point, 0.050)
+
+    def click_resume(self, rect, point):
+        """After a long loss of focus the first Unity frames can be slow."""
+        return self._click(rect, point, 0.180)
+
+    def _click(self, rect, point, duration):
         if (
             not self.arrived(rect, point)
             or self.interrupted()
             or win32gui.GetForegroundWindow() != rect[0]
         ):
             return False
-        # Keep down/up on distinct Unity frames. Always release, even if
-        # focus, the pointer, or the hotkey changes during the short hold.
-        if not _send(win32con.MOUSEEVENTF_LEFTDOWN):
-            return False
-        try:
-            time.sleep(0.050)
-        finally:
-            if not _send(win32con.MOUSEEVENTF_LEFTUP):
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-                raise OSError("鼠标释放状态待确认")
-        return True
+        # Keep down/up on distinct Unity frames.
+        return press(duration)
 
     def restore(self):
         self.restored = None

@@ -482,6 +482,21 @@ class TestWin32Boundary(TestCase):
         self.api.SetCursorPos.assert_called_once_with(self.xy)
         self.assertTrue(self.driver.click(self.rect, self.pt))
         self.assertEqual(self.flags, [(0, 2), (0, 4)])
+        self.os_api["time"].sleep.assert_called_once_with(0.050)
+
+    def test_slow_return_button_keeps_the_same_final_pointer_checks(self):
+        self.assertTrue(self.driver.aim(self.rect, self.pt))
+        self.assertTrue(self.driver.click_resume(self.rect, self.pt))
+        self.os_api["time"].sleep.assert_called_once_with(0.180)
+        self.gui.GetForegroundWindow.return_value = 222
+        self.assertFalse(self.driver.click_resume(self.rect, self.pt))
+        self.assertEqual(self.flags, [(0, 2), (0, 4)])
+
+    def test_release_fallback_even_when_send_raises(self):
+        self.user.SendInput.side_effect = [1, OSError("up failed")]
+        with self.assertRaises(OSError):
+            native.press(0)
+        self.api.mouse_event.assert_called_once_with(4, 0, 0, 0, 0)
 
     def test_delayed_cursor_position_and_last_moment_movement(self):
         self.api.GetCursorPos.return_value = (-1540, 412)

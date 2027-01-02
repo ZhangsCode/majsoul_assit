@@ -55,6 +55,7 @@ def _mode(item):
             "等待弹窗关闭",
             "等待 Mortal",
             "等待新对局",
+            "请手动确认",
         ):
             if note in status:
                 return f"自动 · {note}   F8 关闭"

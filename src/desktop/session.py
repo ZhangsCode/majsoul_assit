@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from core.contracts import Analysis, Controller, Observation, Presenter
 from core.pipeline import Pipeline, unavailable
-from recognition.settlement import OFFLINE, RETURN_TO_TABLE
+from recognition.settlement import OFFLINE, RESUME, RETURN_TO_TABLE
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
 from .autoplay import SAMPLE_MS as AUTO_MS
@@ -212,7 +212,7 @@ class Session(QObject):
             return
         self._trace("reset", "切换手动")
         self.invalidate()
-        self.focus_at = None
+        self._reset_focus()
         if enabled:
             self.player.arm()
             if not self.running:
@@ -263,7 +263,7 @@ class Session(QObject):
         self.running = not paused
         if not self.recording:
             self._sync_recording()
-        self.focus_at = None
+        self._reset_focus()
         if paused:
             self.hold_input("已暂停，继续后恢复")
         self.target = None
@@ -276,9 +276,16 @@ class Session(QObject):
             if self.player is not None and self.player.active:
                 self.hold_input("复核当前牌桌" if self.target else "等待自动切回雀魂")
 
+    def _reset_focus(self):
+        self.focus_at = None
+        reset = getattr(self.refocus, "reset", None)
+        if reset:
+            reset()
+
     def _review_focus(self, rect):
         if rect is not None or not self.refocus or not self.player or not self.player.active:
-            self.focus_at = None
+            if self.focus_at is not None:
+                self._reset_focus()
             return
         now = self.clock()
         if self.focus_at is None:
@@ -460,8 +467,9 @@ class Session(QObject):
         engine = getattr(config, "key", "")
         if isinstance(result, Analysis):
             obs = result.observation
-            if obs.settlement and obs.settlement.action == OFFLINE:
-                self.offline = True
+            notice = obs.settlement.action if obs.settlement else None
+            if notice == OFFLINE or (notice == RESUME and not self.offline):
+                self.offline = notice == OFFLINE
                 if source and source[0] is not None:
                     self._trace("frame", stamp, source[0], engine, True)
             elif self.offline:

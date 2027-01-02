@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from statistics import median
 
 from core.contracts import Analysis, Board, Box, Settlement, unpack
-from recognition.settlement import AGAIN, MATCH, OFFLINE
+from recognition.settlement import AGAIN, MATCH, OFFLINE, RESUME
 
 from .guards import (
     CALLS,
@@ -202,6 +202,8 @@ class Planner:
         self.last_sent = None
         self.last_discard = None
         self.last_page = None
+        self.resume_count = 0
+        self.resume_at = None
         self.page_candidate = None
         self.note = "等待清晰牌桌"
 
@@ -209,6 +211,8 @@ class Planner:
         """Forget a stale sequence but remember the last possibly submitted event."""
         if isinstance(uncertain, SettlementStep):
             self.last_page = uncertain.target
+            if self.last_page.action == RESUME:
+                self.resume_count = 2
         elif uncertain is not None:
             self.last_sent = self._event(uncertain)
             self.last_discard = None
@@ -229,6 +233,11 @@ class Planner:
             raise ValueError("点击已失效")
         if isinstance(step, SettlementStep):
             self.last_page = step.target
+            if step.label == RESUME:
+                self.resume_count += 1
+                self.resume_at = now
+                self.cancel_offer("已点我回了，等待牌桌恢复")
+                return
             self.cancel_offer("已点" + step.label + "，等待翻页")
             return
         if step.confirm:
@@ -554,7 +563,16 @@ class Planner:
         if self.last_page and self.last_page.action == OFFLINE:
             self.note = "已确认下线，等待手动回桌"
             return None
-        if self.last_page and target.action != OFFLINE:
+        if target.action == RESUME:
+            # A short press can flash without actually closing this notice.
+            # Permit one fresh, separately verified attempt on the same dialog.
+            if self.resume_count >= 2:
+                self.note = "离开提示仍在，请手动确认"
+                return None
+            if self.resume_at is not None and stamp - self.resume_at < 2:
+                self.note = "等待牌桌恢复"
+                return None
+        elif self.last_page and target.action != OFFLINE:
             if self.last_page.action == MATCH:
                 self.note = "等待新对局"
                 return None
@@ -609,6 +627,8 @@ class Planner:
             )
             b, lay = table(result, width, height, choice_before=choice_before)
             self.last_page = None
+            self.resume_count = 0
+            self.resume_at = None
             step = self._selection(result, b, lay, stamp, pointer_clear)
             if step is None and self.pending and self.pending.can_confirm and age >= SELECT_MIN:
                 self.cancel_offer("等待选牌动画")

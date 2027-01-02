@@ -5,7 +5,7 @@ from pathlib import Path
 
 from core import APP_NAME
 from core.contracts import SEATS, Analysis, Window
-from recognition.settlement import OFFLINE, RETURN_TO_TABLE
+from recognition.settlement import OFFLINE, RESUME, RETURN_TO_TABLE
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
@@ -448,6 +448,13 @@ class Panel(QWidget):
             if message in (OFFLINE, RETURN_TO_TABLE):
                 self.last_action = ""
                 self.note.setText("请手动进入四人牌桌，助手不会代为登录或选择场次。")
+            elif message == RESUME:
+                self.last_action = ""
+                self.note.setText(
+                    "若提示一直未关闭，请手动点「我回了」。"
+                    if self.active
+                    else "请点「我回了」。"
+                )
             elif obs.settlement:
                 self.last_action = ""
                 self.note.setText(

@@ -11,7 +11,7 @@ import numpy as np
 from desktop.capture import WindowCovered
 from desktop.session import Session
 from core.contracts import Analysis, Board, Observation, Settlement
-from recognition.settlement import OFFLINE, RETURN_TO_TABLE
+from recognition.settlement import OFFLINE, RESUME, RETURN_TO_TABLE
 from presentation.panel import Panel
 from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QComboBox, QPushButton
@@ -252,6 +252,21 @@ class TestSession(unittest.TestCase):
         self.assertFalse(self.s.covered)
         self.assertEqual(self.view.items, [self.now])
 
+    def test_focus_recovery_clears_hidden_window_on_return_pause_or_f8(self):
+        recover = self.s.refocus = Mock()
+        self.s.player = StubController()
+        self.s.player.hold = Mock()
+        self.s.set_automatic(True)
+        for reset in (self.s.review, lambda: self.s.set_paused(True), self.s.toggle_automatic):
+            self.s._review_focus(None)
+            self.now += 3.1
+            self.s._review_focus(None)
+            recover.reset.reset_mock()
+            reset()
+            recover.reset.assert_called_once()
+            if not self.s.running:
+                self.s.set_paused(False)
+
     def test_offline_survives_focus_change_until_a_new_table_is_visible(self):
         self.s.review()
         player = StubController()
@@ -267,6 +282,7 @@ class TestSession(unittest.TestCase):
         finish(Observation(status=OFFLINE, settlement=Settlement(OFFLINE, (1, 2))))
         self.s.invalidate()
         finish(Observation(settlement=Settlement("结算确认", (3, 4))))
+        finish(Observation(settlement=Settlement(RESUME, (3, 4))))
         finish(Observation(status="等待清晰牌桌"))
         finish(Observation(Board("123456789m1234p")))
         self.assertTrue(self.s.offline and player.active)

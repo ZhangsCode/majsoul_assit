@@ -20,6 +20,7 @@ from desktop.debug import Recorder
 from desktop.incidents import lone_countdown
 from desktop.session import Session
 from execution.planner import Planner
+from recognition.settlement import OFFLINE, RESUME
 from test_execution import SIZE, menu, read
 from test_session import StubController, StubPipeline, StubView
 from tools.debug_report import load, show_incidents
@@ -472,6 +473,36 @@ class TestIncidents(unittest.TestCase):
         self.rec.queue.join()
         self.assertEqual(len(self.w.clips.frames), 0)
         self.assertTrue(self.clip()["end"])
+
+    def test_recovery_attempt_remains_in_gap_if_later_focus_requests_fail(self):
+        self.feed(scene(), 0, 3)
+        self.w.unavailable(2, "雀魂离开前台")
+        for i, note in enumerate(["不可见", "已点雀魂标题栏", "不可见", "不可见"]):
+            self.w.focus_attempt(5 + i * 3, note)
+        self.feed(scene(), 16, 3)
+        for row in [self.rows()[0], self.rows("gap")[0]]:
+            self.assertEqual(row["reason"].count("已点雀魂标题栏"), 1)
+
+    def test_away_clip_immediately_supersedes_blocker_and_rearms_after_two_table_frames(self):
+        def layer(name):
+            return Analysis(Observation(status=name, settlement=Settlement(name, (1, 2))), {})
+
+        self.feed(scene(), 0, 3)
+        self.feed(Analysis(Observation(modal=True), {}), 1.5, 12)
+        self.assertEqual(self.rows()[0]["type"], "page")
+        self.feed(layer(RESUME), 7.5, 1)
+        self.assertEqual(self.rows()[-1]["type"], "away")
+        self.w.press(7.75, RESUME, "")
+        self.feed(layer(RESUME), 8, 14)
+        self.feed(scene(), 15, 1)
+        self.feed(layer(RESUME), 15.5, 12)
+        self.assertEqual(len(self.rows()), 2)
+        self.feed(scene(), 21.5, 9)
+        self.assertTrue(self.clip(1)["end"])
+        self.assertTrue(any(e.get("press") == RESUME for _, e in self.clip(1)["events"]))
+        self.feed(layer(RESUME), 26, 2)
+        self.feed(layer(OFFLINE), 27, 13)
+        self.assertEqual([i["type"] for i in self.rows()], ["page", "away", "away", "offline"])
 
     def test_long_focus_loss_saves_only_verified_lead_in_without_waiting_for_return(self):
         self.feed(scene(), 0, 18)

@@ -38,6 +38,18 @@ def features():
         ("idle_end", 1112, 1248),
     ):
         result[key] = dialog[134:176, left - 595 : right - 595]
+    path = PAGES.parent / "details" / "return.png"
+    dialog = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert dialog.shape == (405, 720)
+    for key, left, right in (
+        ("away_detect", 632, 801),
+        ("away_status", 801, 970),
+        ("away_change", 1003, 1138),
+        ("away_auto", 1137, 1239),
+    ):
+        result[key] = dialog[131:173, left - 600 : right - 600]
+    result["away_tail"] = dialog[173:214, 29:75]
+    result["away_button"] = dialog[326:373, 300:421]
     return result
 
 

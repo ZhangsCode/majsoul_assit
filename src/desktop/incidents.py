@@ -14,7 +14,7 @@ from core.contracts import SEATS, unpack
 from execution.guards import ROUND_END
 from execution.visual import turn_timer
 from recognition.choices import countdown
-from recognition.settlement import MATCH, OFFLINE
+from recognition.settlement import MATCH, OFFLINE, RESUME
 
 NAME = re.compile(r"run-\d{8}-\d{12}-stall-\d{6,}\.html")
 LIMIT = 192 * 1024**2
@@ -200,7 +200,7 @@ class Watchdog:
             self.heartbeat = None
             self.gap = now, reason
             self.focus_count = 0
-            self.focus_status = ""
+            self.focus_notes = []
             self.focus_saved = False
         else:
             self._freeze_focus(now)
@@ -209,7 +209,9 @@ class Watchdog:
         if not self.gap:
             return
         self.focus_count += 1
-        self.focus_status = outcome if isinstance(outcome, str) else "已请求切回"
+        note = outcome if isinstance(outcome, str) else "已请求切回"
+        if note not in self.focus_notes and len(self.focus_notes) < 8:
+            self.focus_notes.append(note)
         self._freeze_focus(now)
 
     def _freeze_focus(self, now):
@@ -218,8 +220,8 @@ class Watchdog:
             return
         self.focus_saved = True
         message = reason + "超过 10 秒，保留离开前画面"
-        if self.focus_status:
-            message += " · " + self.focus_status
+        if self.focus_notes:
+            message += " · " + " / ".join(self.focus_notes)
         info = self.log("focus", message, now, now - start, self.engine)
         info["since"] = self.last_frame - PRE
         events = [*self.events, (now, dict(alert=message))]
@@ -407,14 +409,14 @@ class Watchdog:
     def due(self, now):
         return bool(self.gap) or self.last_frame is None or now - self.last_frame >= INTERVAL
 
-    def frame(self, now, image, engine, confirmed_offline=False):
-        if not self.due(now) and not (confirmed_offline and now > self.last_frame):
+    def frame(self, now, image, engine, confirmed_notice=False):
+        if not self.due(now) and not (confirmed_notice and now > self.last_frame):
             return
         if self.gap:
             start, reason = self.gap
             self._freeze_focus(now)
             if self.focus_count:
-                reason += f" · 请求切回 {self.focus_count} 次 · {self.focus_status}"
+                reason += f" · 请求切回 {self.focus_count} 次 · " + " / ".join(self.focus_notes)
             self.reset("已恢复前台")
             if now - start >= 3:
                 self.log("gap", reason, now, now - start, engine)
@@ -499,7 +501,7 @@ class Watchdog:
                 self.table_reads += 1
                 if self.table_reads >= 2:
                     self._at_table()
-                    self.fired.difference_update({"page", "unknown"})
+                    self.fired.difference_update({"page", "unknown", "away"})
                     changed = True
             self._river(now, b, obs.status)
             progress = (
@@ -545,9 +547,16 @@ class Watchdog:
             if obs.settlement:
                 self.last_board = self.last_press = self.readback = None
                 self.last_click = ""
-            if page == OFFLINE and "offline" not in self.fired:
-                self._save("检测到下线弹窗")
-                self._trigger(now, "offline", "雀魂提示长时间未操作，已强制下线", stamp)
+            if page in (OFFLINE, RESUME):
+                key, reason = (
+                    ("offline", "雀魂提示长时间未操作，已强制下线")
+                    if page == OFFLINE
+                    else ("away", "雀魂提示离开，已切换为自动摸切")
+                )
+                if key not in self.fired:
+                    self._save(reason)
+                    self._trigger(now, key, reason, stamp)
+                changed = False
                 self.fired.add("page")
         if prompt or draw:
             self._signal(now)

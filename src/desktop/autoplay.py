@@ -5,6 +5,7 @@ import time
 from core.contracts import Pointer
 from execution.planner import Planner
 from execution.visual import matches, turn_timer
+from recognition.settlement import RESUME
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
 from .capture import capture, foreground
@@ -181,7 +182,8 @@ class Autoplay(QObject):
             display = self.planner.preview(result)
             self.request = (rect, stamp, frame, layout, display, step)
             self.settling = False
-            self.timer.start(HAND_AIM_MS if step.kind == "hand" else AIM_MS)
+            aim = HAND_AIM_MS if step.kind == "hand" else AIM_MS
+            self.timer.start(250 if step.label == RESUME else aim)
             return display
         except Exception:
             self.hold("校验未完成，下一帧重试")
@@ -216,7 +218,10 @@ class Autoplay(QObject):
                 self._miss(step, "落点有变化，重新核对")
                 return
             sending = True
-            if not self.pointer.click(rect, step.point):
+            click = self.pointer.click
+            if step.label == RESUME:
+                click = getattr(self.pointer, "click_resume", click)
+            if not click(rect, step.point):
                 self._miss(step, "鼠标或窗口有变化，重新定位")
                 return
             # Unlike a decision receipt, this includes a second physical press.

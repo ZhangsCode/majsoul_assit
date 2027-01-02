@@ -237,10 +237,10 @@ def show_incidents(rows, home=HOME):
     clips = [r for r in rows if r["kind"] in ("incident", "gap", "page")]
     if not clips:
         return
-    print("\n异常回放与结算（编号与 JSONL 一致，时间为本机时间）")
+    print("\n异常回放、弹窗与结算（编号与 JSONL 一致，时间为本机时间）")
     pages = Counter(r["label"] for r in clips if r["kind"] == "page")
     if pages:
-        print("结算点击", "、".join(f"{name} {n} 次" for name, n in pages.items()))
+        print("页面点击", "、".join(f"{name} {n} 次" for name, n in pages.items()))
     for row in clips:
         label = f"  #{row['id']} {row['time'][11:19]}"
         if row["kind"] == "page":
@@ -541,7 +541,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", help="指定 run-年月日-时分秒微秒，默认最近一次")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--clips", action="store_true", help="仅列出异常回放、读屏中断及结算点击")
+    mode.add_argument("--clips", action="store_true", help="仅列出异常回放、读屏中断及页面点击")
     mode.add_argument("--case", type=int, help="复查记录编号，按原来选择的内置本地引擎重算")
     mode.add_argument(
         "--compare", action="store_true", help="按原引擎批量重算，跳过云端及自定义引擎"
@@ -552,7 +552,7 @@ def main():
         print(prefix)
         if args.clips:
             if not any(r["kind"] in ("incident", "gap", "page") for r in rows):
-                print("本次运行还没有异常回放或结算点击。")
+                print("本次运行还没有异常回放或页面点击。")
             show_incidents(rows)
         elif args.case is not None:
             inspect_case(rows, args.case)

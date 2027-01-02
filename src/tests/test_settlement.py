@@ -18,8 +18,9 @@ from desktop.autoplay import Autoplay
 from desktop.debug import Recorder, masked
 from desktop.session import Session
 from presentation.panel import Panel
+from presentation.strip import labels
 from recognition.reader import TableReader
-from recognition.settlement import OFFLINE, RETURN_TO_TABLE, read_layer, read_settlement
+from recognition.settlement import OFFLINE, RESUME, RETURN_TO_TABLE, read_layer, read_settlement
 from test_autoplay import LocalPad, TestPointer
 from tools.build_settlement_features import features
 
@@ -46,7 +47,54 @@ def offline(background="ranking"):
     return page
 
 
+def away(background="ranking"):
+    page = read(PAGES / (background + ".png"))
+    page[323:728, 600:1320] = read(PAGES.parent / "details" / "return.png")
+    return page
+
+
 class SettlementVision(TestCase):
+
+    def test_resume_uses_the_exact_notice_and_button_even_on_a_compressed_replay(self):
+        for name, *_ in CASES:
+            page = away(name)
+            for top in (0, 23):
+                for w in WIDTHS:
+                    ratio = w / 1920
+                    image = cv2.resize(
+                        page[top:],
+                        (w, round((1032 - top) * ratio)),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                    item = read_settlement(image)
+                    self.assertTrue(item and item.action == RESUME, (name, top, w))
+                    self.assertAlmostEqual(item.point[0], 961 * ratio, delta=5)
+                    self.assertAlmostEqual(item.point[1], (674 - top) * ratio, delta=5)
+        replay = masked(away()[23:])
+        self.assertFalse(replay[:, :550].any() or replay[:, 1360:].any())
+        jpeg = cv2.imencode(".jpg", replay, [cv2.IMWRITE_JPEG_QUALITY, 89])[1]
+        self.assertEqual(read_settlement(cv2.imdecode(jpeg, 1)).action, RESUME)
+        for w, h in ((1280, 720), (1920, 1080), (2560, 1440)):
+            for margin in (0, round((1920 - 1009 * w / h) / 2)):
+                image = cv2.resize(page[23:, margin : 1920 - margin], (w, h), interpolation=3)
+                self.assertEqual(read_settlement(image).action, RESUME)
+
+    def test_damaged_or_swapped_return_dialog_never_exposes_rematch(self):
+        source, other = away("rematch"), offline("rematch")
+        for x, y in (
+            *((632 + i * 34, 454) for i in range(18) if i != 10),
+            (633, 495),
+            (905, 651),
+            (945, 651),
+            (985, 651),
+        ):
+            missing = source.copy()
+            missing[y : y + 40, x : x + 32] = (60, 40, 29)
+            self.assertEqual(read_layer(missing), (None, True), (x, y))
+        for a, b in ((source, other), (other, source)):
+            mixed = a.copy()
+            mixed[625:720, 810:1121] = b[625:720, 810:1121]
+            self.assertEqual(read_layer(mixed), (None, True))
 
     def test_offline_above_any_other_control_even_when_masked_for_replay(self):
         for name, *_ in CASES:
@@ -322,6 +370,98 @@ class SettlementFlow(TestCase):
         self.assertEqual(len(self.pad.events), 2)
         self.assertTrue(self.player.active)
         self.engine.decide.assert_not_called()
+
+    def test_return_button_after_matching_retries_once_before_waiting_for_user(self):
+        self.session.toggle_automatic()
+        self.sample(5)
+        self.sample(5)
+        self.commit()
+        self.mouse.click_resume = Mock(wraps=self.mouse.click)
+        page = away("rematch-dialog")[23:]
+        self.sample(page)
+        self.assertFalse(self.player.busy)
+        self.sample(page)
+        self.assertGreaterEqual(self.player.timer.interval(), 250)
+        self.assertEqual(self.panel.title.text(), RESUME)
+        self.commit()
+        self.assertFalse(self.session.offline)
+        self.assertEqual(self.mouse.click_resume.call_count, 1)
+        for _ in range(8):
+            self.sample(page)
+            self.assertFalse(self.player.busy)
+        self.sample(page)
+        self.commit()
+        self.player.hold("重新切回", context_lost=True)
+        self.now += 5
+        for _ in range(3):
+            self.sample(page)
+            self.assertFalse(self.player.busy)
+        self.assertEqual(self.mouse.click_resume.call_count, 2)
+        self.assertIn("手动", self.player.planner.note)
+        mode = labels(dict(action="状态", message=RESUME, autoNote=self.panel.indicator), False)
+        self.assertIn("请手动确认", mode[-1].text)
+        for _, x, y in self.pad.events[2:]:
+            self.assertAlmostEqual(x, 961, delta=3)
+            self.assertAlmostEqual(y, 651, delta=3)
+        self.assertTrue(self.player.active)
+        self.engine.decide.assert_not_called()
+
+    def test_return_vetoes_queued_backdrop_and_checks_again_at_press_and_f8(self):
+        self.session.toggle_automatic()
+        self.sample(0)
+        self.sample(0)
+        self.live = page = away()[23:]
+        self.commit()
+        self.sample(page)
+        self.sample(page)
+        self.live = offline()[23:]
+        self.commit()
+        self.sample(page)
+        self.sample(page)
+        self.session.toggle_automatic()
+        QTest.qWait(270)
+        self.assertFalse(self.pad.events)
+        self.session.toggle_automatic()
+        self.sample(page)
+        self.sample(page)
+        self.commit()
+        self.assertEqual(len(self.pad.events), 2)
+        self.sample(0)
+        self.sample(0)
+        self.commit()
+        self.assertEqual(len(self.pad.events), 4)
+
+    def test_uncertain_return_press_is_not_retried(self):
+        self.session.toggle_automatic()
+        self.mouse.click_resume = Mock(side_effect=OSError("unknown"))
+        page = away()[23:]
+        self.sample(page)
+        self.sample(page)
+        self.commit()
+        self.now += 4
+        self.sample(page)
+        self.sample(page)
+        self.assertFalse(self.player.busy)
+        self.mouse.click_resume.assert_called_once()
+
+    def test_away_first_frame_is_saved_even_inside_normal_capture_interval(self):
+        with TemporaryDirectory() as home:
+            self.engine.config.key = "jianyang"
+            self.session.debug = recorder = Recorder(Path(home))
+            recorder.enable(True)
+            self.session.toggle_automatic()
+            self.sample(0)
+            self.sample(away()[23:])
+            self.session.close()
+            (path,) = recorder.stalls.clips.home.glob("*.html")
+            payload = path.read_text("utf8").split('id="data" type="application/json">')[1]
+            data = json.loads(payload.split("</script>")[0])
+            self.assertEqual(data["info"]["type"], "away")
+            jpg = base64.b64decode(data["frames"][-1][2])
+            self.assertEqual(
+                read_settlement(cv2.imdecode(np.frombuffer(jpg, np.uint8), 1)).action, RESUME
+            )
+            self.assertFalse(recorder.errors)
 
     def test_offline_overrides_match_wait_and_rechecks_before_press(self):
         self.session.toggle_automatic()

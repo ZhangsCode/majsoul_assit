@@ -12,7 +12,19 @@ REWARD = "获得奖励"
 AGAIN = "再来一场"
 MATCH = "确认再来一场"
 OFFLINE = "长时间未操作 · 下线确认"
+RESUME = "恢复打牌 · 我回了"
 RETURN_TO_TABLE = "已下线 · 请手动回桌"
+_GLYPHS = {
+    "idle_start": 4,
+    "idle_reason": 5,
+    "idle_system": 4,
+    "idle_end": 4,
+    "away_detect": 5,
+    "away_status": 5,
+    "away_change": 4,
+    "away_auto": 3,
+    "away_button": 3,
+}
 
 
 @lru_cache(maxsize=1)
@@ -78,10 +90,10 @@ class _Page:
             )
             if score < 0.80 or (ink[v : v + h, u : u + w] >= 6).mean() < 0.10:
                 return None
-        if name.startswith("idle_"):
+        if name in _GLYPHS:
             # A perfect match on four characters can hide a missing fifth.
             # Confirm the ink on each glyph before authorizing this dialog.
-            count = 5 if name == "idle_reason" else 4
+            count = _GLYPHS[name]
             for face, expected in zip(
                 np.array_split(patch, count, axis=1), np.array_split(template, count, axis=1)
             ):
@@ -156,26 +168,55 @@ class _Page:
         # The large rematch dialog is dark too, but has its two buttons lower down.
         # A damaged or covered single OK still blocks the page underneath.
         reason = self.locate("idle_reason", 859, 455, radius=22, minimum=0.78)
-        if not gold:
-            return None, bool(reason)
-        ok = self.locate("ok", 971, 651, radius=24)
-        if not reason or not self.button(ok, wide=True):
+        if reason:
+            return self._notice(
+                gold,
+                OFFLINE,
+                reason,
+                859,
+                455,
+                "ok",
+                971,
+                (("idle_start", 707), ("idle_system", 1043), ("idle_end", 1180)),
+            )
+        away = self.locate("away_status", 886, 452, radius=24, minimum=0.78)
+        if away:
+            return self._notice(
+                gold,
+                RESUME,
+                away,
+                886,
+                452,
+                "away_button",
+                961,
+                (("away_detect", 716), ("away_change", 1070), ("away_auto", 1189)),
+            )
+        return None, bool(gold)
+
+    def _notice(self, gold, action, anchor, ax, ay, name, bx, words):
+        # Both notices use the same colors. Require consistent wording, button
+        # and geometry from this frame. Never promote a partial dialog.
+        ok = self.locate(name, bx, 651, radius=24)
+        if not gold or not self.button(ok, wide=True):
             return None, True
-        # Require both clauses, including the forced-offline wording, on one
-        # baseline. An unrelated confirmation, even with identical art, is inert.
         scales = [self.scale]
         if 0.90 < self.w / 1920 / self.scale < 0.985:
             scales.append(self.w / 1920)
-        for key, x in (("idle_start", 707), ("idle_system", 1043), ("idle_end", 1180)):
-            p = self.locate(key, x, 455, radius=24, minimum=0.78)
-            if not p or abs(p[1] - reason[1]) > 4 * self.scale + 1:
+        for key, x in words:
+            p = self.locate(key, x, ay, radius=24, minimum=0.78)
+            if not p or abs(p[1] - anchor[1]) > 4 * self.scale + 1:
                 return None, True
-            scales = [s for s in scales if abs(p[0] - reason[0] - (x - 859) * s) < 6 * s + 2]
-        if abs(ok[1] - reason[1] - 196 * self.scale) > 10 * self.scale or not any(
-            abs(ok[0] - reason[0] - 112 * s) < 8 * s + 2 for s in scales
+            scales = [s for s in scales if abs(p[0] - anchor[0] - (x - ax) * s) < 6 * s + 2]
+        if action == RESUME:
+            tail = self.locate("away_tail", 652, 493, radius=28, minimum=0.78)
+            if not tail or abs(tail[1] - anchor[1] - 41 * self.scale) > 5 * self.scale + 1:
+                return None, True
+            scales = [s for s in scales if abs(tail[0] - anchor[0] + 234 * s) < 6 * s + 2]
+        if abs(ok[1] - anchor[1] - (651 - ay) * self.scale) > 10 * self.scale or not any(
+            abs(ok[0] - anchor[0] - (bx - ax) * s) < 8 * s + 2 for s in scales
         ):
             return None, True
-        return Settlement(OFFLINE, ok), False
+        return Settlement(action, ok), False
 
     def layer(self):
         item, blocked = self._dialog()
