@@ -225,8 +225,8 @@ def discard_readbacks(rows, engine=None):
         yield receipt["id"], target, seen, proof, delay
 
 
-def image_status(row, home):
-    name = row.get("image", "")
+def image_status(row, home, key="image"):
+    name = row.get(key, "")
     if not OWN_FILE.fullmatch(name) or not name.endswith(".png"):
         return "无留图"
     path = home / name
@@ -248,6 +248,8 @@ def show_incidents(rows, home=HOME):
         label = f"  #{row['id']} {row['time'][11:19]}"
         if row["kind"] == "rejected":
             print(label, "取消 ·", row["reason"])
+            if row.get("comparison"):
+                print("    左为分析帧，右为复核帧", image_status(row, home, "comparison"))
             continue
         if row["kind"] == "mode":
             print(label, "自动打牌已开启" if row["automatic"] else "仅提示，自动打牌已关闭")

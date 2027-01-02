@@ -103,6 +103,30 @@ class TestIncidents(unittest.TestCase):
         self.assertAlmostEqual(int(frame[190, 300, 0]), 105, delta=2)
         self.assertTrue((sample == 105).all())
 
+    def test_transient_rejection_only_archives_the_changed_slot_in_order(self):
+        self.feed(scene(draw=True), 0, 4)
+        sample = np.full_like(self.pic, 105)
+        self.w.rejected(1.61, sample, "牌变了", (self.pic, (308, 307, 31, 48)))
+        self.w.rejected(1.62, sample, "非手牌", (self.pic, (308, 115, 31, 48)))
+        self.w.rejected(1.63, sample, "尺寸变了", (self.pic[:150], (308, 307, 31, 48)))
+        self.w.rejected(1.64, None, "采集失败", (self.pic, (308, 307, 31, 48)))
+        rows = self.rows("rejected")
+        self.assertEqual(["comparison" in r for r in rows], [True, False, False, False])
+        path = self.home / rows[0]["comparison"]
+        pair = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        self.assertEqual(pair.shape, (48, 62, 3))
+        self.assertTrue((pair[:, :31] == 190).all())
+        self.assertTrue((pair[:, 31:] == 105).all())
+        self.assertEqual(list(self.home.glob("*.png")), [path])
+        self.assertIsNone(self.w.active)
+        self.assertFalse(self.rows())
+        with patch("builtins.print") as output:
+            show_incidents(rows, self.home)
+            self.assertIn(path.name, str(output.call_args_list))
+            path.unlink()
+            show_incidents(rows, self.home)
+            self.assertIn("图片已轮换", str(output.call_args_list))
+
     def test_rejection_cannot_capture_outside_active_visible_game(self):
         rect = (3, 2, 30, 640, 360)
         front = rect
@@ -119,20 +143,21 @@ class TestIncidents(unittest.TestCase):
         try:
             session.review()
             self.feed(scene(), 0, 3)
-            session._rejected(rect, self.pic, "仅提示")
+            detail = (self.pic, (308, 307, 31, 48))
+            session._rejected(rect, self.pic, "仅提示", detail)
             session.set_automatic(True)
             session._rejected(rect, self.pic, "可见")
-            session._rejected(rect, self.pic[:240], "尺寸变化")
+            session._rejected(rect, self.pic[:240], "尺寸变化", detail)
             session._rejected(rect, None, "无画面")
             session._rejected(rect, np.zeros_like(self.pic), "空白")
             session.covered = True
-            session._rejected(rect, self.pic, "遮挡")
+            session._rejected(rect, self.pic, "遮挡", detail)
             session.covered = False
             session.offline = True
             session._rejected(rect, self.pic, "下线")
             session.offline = False
             front = None
-            session._rejected(rect, self.pic, "失焦")
+            session._rejected(rect, self.pic, "失焦", detail)
             front = rect
             self.w.unavailable(1.55, "窗口切换")
             session._rejected(rect, self.pic, "采样间断")
@@ -141,6 +166,7 @@ class TestIncidents(unittest.TestCase):
                 ["可见", "尺寸变化", "无画面", "空白"],
             )
             self.assertEqual(sum(f[2] == "复核" for f in self.w.clips.frames), 1)
+            self.assertFalse(list(self.home.glob("*.png")))
             self.assertEqual(self.rec.errors, 0)
         finally:
             session.debug = None

@@ -6,9 +6,10 @@ import unittest
 import cv2
 import numpy as np
 
-from core.contracts import Analysis, unpack
+from core.contracts import Analysis, Discard, Issue, unpack
+from execution.guards import FACES
 from execution.planner import Planner
-from execution.visual import matches
+from execution.visual import _moving_light, matches
 from presentation.text import caption, view_data
 from recognition.actions import button_matches, patterns
 from recognition.menu import read_menu
@@ -35,6 +36,12 @@ def input_board():
     return board(unpack(position().hand))[23:].copy()
 
 
+def pass_pairs():
+    path = Path(__file__).resolve().parents[2] / "validation/details/pass-glint-2s.png"
+    strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+    return [np.hsplit(p, 2) for row in np.vsplit(strip, 13) for p in np.hsplit(row, 2)]
+
+
 class TestClickFrames(unittest.TestCase):
     def setUp(self):
         self.r = read(position())
@@ -42,6 +49,138 @@ class TestClickFrames(unittest.TestCase):
         p.observe(self.r, SIZE, 1)
         self.a = p.observe(self.r, SIZE, 1.35)
         self.img = input_board()
+
+    def test_pass_rechecks_non_target_dora_during_glints(self):
+        pairs = pass_pairs()
+        call = position("8m2345679p23345s", ("吃", "过"), Discard(3, "7p"), dora="1s")
+        reach = position("2345679p2334581s", ("立直", "过"), dora="1s")
+        for result in (
+            read(call, "过", [], None),
+            read(reach, "打", [12], "8s", declinedReach=True),
+        ):
+            b, layout = result.observation.board, result.observation.layout
+            planner = Planner()
+            planner.observe(result, SIZE, 1)
+            step = planner.observe(result, SIZE, 1.35)
+            self.assertEqual((step.kind, step.label), ("button", "过"))
+            before = board(unpack(b.hand))[23:].copy()
+            for label, (u, v, _) in layout.marks.items():
+                text = cv2.resize(patterns()[label], (150, 90))
+                before[v - 45 : v + 45, u - 75 : u + 75] = text[:, :, None]
+            after = before.copy()
+            idx = unpack(b.hand).index("2s")
+            x, y, w, h = layout.boxes[idx]
+            area = np.s_[y : y + h, x : x + w]
+            for n, (a, z) in enumerate(pairs):
+                before[area], after[area] = a, z
+                # The last pair is a real change from seven-pin to two-sou.
+                for hover in (False, True):
+                    self.assertEqual(
+                        matches(before, after, layout, step, hover=hover),
+                        n != 25,
+                        (b.actions, n, hover),
+                    )
+            self.assertFalse(matches(after, before, layout, step))
+            before[area], after[area] = pairs[11]
+            for change in (
+                dict(dora="2s"),
+                dict(warnings=(Issue("dora"),)),
+                dict(warnings=(Issue("count"),)),
+            ):
+                altered = replace(step, move=replace(step.move, before=replace(b, **change)))
+                self.assertFalse(matches(before, after, layout, altered))
+            target = replace(step, move=replace(step.move, indices=(idx,)))
+            self.assertFalse(matches(before, after, layout, target))
+            self.assertFalse(matches(before, after, layout, replace(step, label=b.actions[0])))
+            for u, v, _ in layout.marks.values():
+                changed = after.copy()
+                changed[v - 45 : v + 45, u - 75 : u + 75] = 255
+                self.assertFalse(matches(before, changed, layout, step))
+            after[area] = 255
+            self.assertFalse(matches(before, after, layout, step, hover=True))
+
+    def test_pass_glints_reject_all_other_faces_in_both_directions(self):
+        pairs = pass_pairs()
+        box = (0, 0, 86, 135)
+        y, x = np.indices((135, 86))
+        for code in FACES + ("0m", "0p", "0s"):
+            if code == "2s":
+                continue
+            face = tile(code)[16:125, 3:77].copy()
+            face[:19, 57:] = 222
+            if code == "5z":
+                face[:20, 37:] = 222
+            plain = cv2.resize(face, (86, 135))
+            for phase in (-20, 25, 54, 78, 110, 130):
+                band = np.clip(1 - abs(x + 0.46 * y - phase) / 20, 0, 1)
+                other = np.clip(plain + band[:, :, None] * 146, 0, 255).astype(np.uint8)
+                for ref in (*pairs[1], pairs[11][1]):
+                    self.assertFalse(
+                        _moving_light(ref, other, box, 0, passing=True), (code, phase)
+                    )
+                    self.assertFalse(
+                        _moving_light(other, ref, box, 0, passing=True), (code, phase)
+                    )
+
+    def test_stationary_red_five_with_a_wide_glint_is_never_a_substitute(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/red-glint-0p.png"
+        strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        b = position("33445m3066p5588s6z", dora="1z")
+        result = read(b, "打", [13], "6z")
+        layout = result.observation.layout
+        planner = Planner()
+        planner.observe(result, SIZE, 1)
+        step = planner.observe(result, SIZE, 1.35)
+        before = board(unpack(b.hand))[23:].copy()
+        after = before.copy()
+        x, y, w, h = layout.boxes[6]
+        area = np.s_[y : y + h, x : x + w]
+        for pair in np.vsplit(strip, 6):
+            before[area], after[area] = np.hsplit(pair, 2)
+            for hover in (False, True):
+                self.assertTrue(matches(before, after, layout, step, hover=hover))
+            # Same artwork with the red ink removed, a disabled face or a white obstruction.
+            after[area] = cv2.cvtColor(before[area], cv2.COLOR_BGR2GRAY)[:, :, None]
+            self.assertFalse(matches(before, after, layout, step, hover=True))
+            after[area] = (before[area] * 0.66).astype(np.uint8)
+            self.assertFalse(matches(before, after, layout, step))
+            after[area] = 255
+            self.assertFalse(matches(before, after, layout, step))
+        before[area], after[area] = np.hsplit(strip[-135:], 2)
+        move = replace(step.move, indices=(6,), tile="0p")
+        self.assertFalse(
+            matches(
+                before, after, layout, replace(step, move=move, index=6, box=layout.boxes[6])
+            )
+        )
+        normal = replace(b, hand=b.hand.replace("3066p", "3566p"))
+        self.assertFalse(
+            matches(before, after, layout, replace(step, move=replace(step.move, before=normal)))
+        )
+
+    def test_live_rejected_red_man_before_pass_and_unrelated_discard(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/red-glint-0m.png"
+        strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        call = position("067m445677p23s66z", ("吃", "过"), Discard(3, "8p"), dora="5z")
+        draw = position("067m445677p23s66z8p", dora="5z")
+        for pair, result in zip(
+            np.vsplit(strip, 2), (read(call, "过", [], None), read(draw, "打", [8], "7p"))
+        ):
+            b, layout = result.observation.board, result.observation.layout
+            planner = Planner()
+            planner.observe(result, SIZE, 1)
+            step = planner.observe(result, SIZE, 1.35)
+            self.assertNotIn(0, step.move.indices)
+            before = board(unpack(b.hand))[23:].copy()
+            after = before.copy()
+            x, y, w, h = layout.boxes[0]
+            area = np.s_[y : y + h, x : x + w]
+            before[area], after[area] = np.hsplit(pair, 2)
+            self.assertTrue(matches(before, after, layout, step))
+            changed = after.copy()
+            u, v, dx, dy = step.box
+            changed[v : v + dy, u : u + dx] = 255
+            self.assertFalse(matches(before, changed, layout, step))
 
     def test_locked_kan_real_row_and_menu(self):
         path = Path(__file__).resolve().parents[2] / "validation/details/locked-kan-4p.png"

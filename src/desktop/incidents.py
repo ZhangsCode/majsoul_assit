@@ -278,14 +278,15 @@ class Watchdog:
         # Preserve the gap since the last usable analysis for the watchdog.
         self._event(now, status=reason, delay=round(1000 * (now - stamp)), timings=timings)
 
-    def rejected(self, now, image, reason):
+    def rejected(self, now, image, reason, detail=None):
         """Attach the exact failed recheck to the buffer without resetting any timer."""
         if self.gap or self.last_frame is None or now < self.last_frame:
             return
         self._event(now, rejected=reason)
         if image is not None:
             self.dispatch(self.clips.push, now, image, self._since(now), "复核")
-        self.log("rejected", reason, now, 0, self.engine)
+        comparison = (detail[0], image, detail[1]) if detail and image is not None else None
+        self.log("rejected", reason, now, 0, self.engine, comparison=comparison)
 
     def press(self, now, label, tile):
         self.pressed = True

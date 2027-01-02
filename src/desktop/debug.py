@@ -82,6 +82,24 @@ def _mask_results(pic, h, w, scale):
             area(x - 165, y - 31, 330, 64)[:] = 0
 
 
+def _comparison(before, after, box):
+    """Crop one validated hand slot from the two existing, masked client frames."""
+    if before.shape != after.shape:
+        return None
+    h, w = before.shape[:2]
+    s = min(h, w * 9 / 16)
+    x, y, dx, dy = box
+    if not (
+        0 <= x < x + dx <= w
+        and 0 <= y < y + dy <= h
+        and 0.061 * s < dx < 0.106 * s
+        and 0.09 * s < dy < 0.157 * s
+        and abs(y + dy - (h + s) / 2) < 0.14 * s
+    ):
+        return None
+    return cv2.hconcat([masked(pic)[y : y + dy, x : x + dx] for pic in (before, after)])
+
+
 class Archive:
     """Rotate only files created by this recorder. No recursive removals."""
 
@@ -110,7 +128,10 @@ class Archive:
             self.log.touch(exist_ok=False)
             self.logs.append(self.log)
         for label, image in images:
-            ok, png = cv2.imencode(".png", masked(image), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            pic = _comparison(*image) if label == "comparison" else masked(image)
+            if pic is None:
+                continue
+            ok, png = cv2.imencode(".png", pic, [cv2.IMWRITE_PNG_COMPRESSION, 1])
             if not ok or len(png) > self.limit // 3:
                 continue
             suffix = "-before" if label == "before" else ""
@@ -259,7 +280,7 @@ class Recorder:
         except Full:
             self.dropped += 1
 
-    def _incident(self, key, reason, stamp, duration, engine):
+    def _incident(self, key, reason, stamp, duration, engine, *, comparison=None):
         fields = dict(
             type=key,
             reason=reason,
@@ -268,7 +289,8 @@ class Recorder:
             stamp=round(stamp, 3),
         )
         if key == "rejected":
-            self._add("rejected", stamp=fields["stamp"], engine=engine, reason=reason)
+            images = (("comparison", comparison),) if comparison is not None else ()
+            self._add("rejected", images, stamp=fields["stamp"], engine=engine, reason=reason)
             return
         if key == "gap":
             self._add("gap", **fields)

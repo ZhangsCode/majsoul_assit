@@ -217,7 +217,8 @@ class TestAutoplay(TestCase):
         self.live[695:815, 780:1140] = 235
         self.player._commit()
         self.assertEqual(len(rejects), 1)
-        rect, frame, reason = rejects[0]
+        rect, frame, reason, detail = rejects[0]
+        self.assertIsNone(detail)
         self.assertEqual(rect, self.rect)
         self.assertIs(frame, self.live)
         self.assertIn("舍牌 · 按下前 · 手牌上方操作区有变化", reason)
@@ -231,7 +232,10 @@ class TestAutoplay(TestCase):
         self.one()
         self.assertIsNone(self.mouse.target)
         self.assertEqual(len(rejects), 2)
-        self.assertIn("移动前 · 第 4 张手牌", rejects[-1][-1])
+        self.assertIn("移动前 · 第 4 张手牌", rejects[-1][2])
+        reference, box = rejects[-1][3]
+        self.assertIs(reference, self.pic)
+        self.assertEqual(box, (538, 866, 86, 135))
         self.assertIs(rejects[-1][1], self.live)
 
     def test_late_comparison_is_not_a_visual_change_or_a_hover_failure(self):

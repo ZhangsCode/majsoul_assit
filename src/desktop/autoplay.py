@@ -24,7 +24,7 @@ class Autoplay(QObject):
     changed = pyqtSignal(bool, str)
     clicked = pyqtSignal(str, object)
     pressed = pyqtSignal(str, str)
-    rejected = pyqtSignal(object, object, str)
+    rejected = pyqtSignal(object, object, str, object)
 
     def __init__(
         self, pointer: Pointer, *, locate=foreground, grab=capture, clock=time.monotonic
@@ -126,17 +126,17 @@ class Autoplay(QObject):
             return "画面过期，等待重读"
         return ""
 
-    def _reject(self, rect, stamp, step, commit, reason, image=None):
+    def _reject(self, rect, stamp, step, commit, reason, image=None, detail=None):
         stage = "按下前" if commit else "移动前"
         age = round(1000 * (self.clock() - stamp))
-        self.rejected.emit(rect, image, f"{step.label} · {stage} · {reason} · {age} ms")
+        self.rejected.emit(rect, image, f"{step.label} · {stage} · {reason} · {age} ms", detail)
 
     def _recheck(self, rect, stamp, frame, layout, step, *, commit=False):
         """Only a failed comparison shares its already acquired frame with diagnostics."""
         fresh = self.grab(rect)
-        why = []
+        why, changed = [], []
         hover = commit and (not step.confirm or step.retry)
-        if not matches(frame, fresh, layout, step, hover=hover, why=why):
+        if not matches(frame, fresh, layout, step, hover=hover, why=why, changed=changed):
             reason = why[0] if why else "牌面有变化"
         elif commit and step.confirm and step.retry and turn_timer(fresh) is None:
             reason = "加时倒计时已消失"
@@ -144,7 +144,8 @@ class Autoplay(QObject):
             reason = self._blocked(rect, stamp)
             if not reason:
                 return True
-        self._reject(rect, stamp, step, commit, reason, fresh)
+        detail = (frame, changed[0]) if changed else None
+        self._reject(rect, stamp, step, commit, reason, fresh, detail)
         if commit and why:
             self._miss(step, reason)
         else:

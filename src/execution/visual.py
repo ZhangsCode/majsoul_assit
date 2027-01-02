@@ -69,7 +69,7 @@ def _same_centered_pip(a, b, first, second):
     return glint and float(edges[0] @ edges[1]) > 0.79
 
 
-def _same_red_glint(before, current, box):
+def _same_red_glint(before, current, box, *, red_five=False):
     """Only allow a diagonal reflection on the same stationary non-target red tile."""
     x, y, w, h = box
     u, v = max(1, w // 10), max(1, h // 10)
@@ -99,8 +99,14 @@ def _same_red_glint(before, current, box):
         if hi - lo > 0.49 * w:
             return False
         excluded |= (diagonal >= lo - 0.13 * w) & (diagonal <= hi + 0.13 * w)
-    if not excluded.any() or np.mean(excluded) > 0.64:
+    if not excluded.any():
         return False
+    if np.mean(excluded) > 0.64:
+        # The safety margin around a central glint can hide too many pips.
+        # Require matching red ink above AND matching detail under the band.
+        return (
+            red_five and _shared_strokes(a, b, 0.90) and _moving_light(before, current, box, 0)
+        )
     delta = cv2.absdiff(a, b).max(axis=2)
     return bool(np.mean(delta[~excluded] > 18) < 0.02)
 
@@ -193,7 +199,7 @@ def _shared_strokes(a, b, minimum=0.82):
     return float(np.sum(edges[0] * edges[1])) >= minimum
 
 
-def _moving_light(before, current, box, slide):
+def _moving_light(before, current, box, slide, *, passing=False):
     """Confirm stationary artwork under moving light, optionally lifted in its own column."""
     x, y, w, h = box
     u, v = max(1, w // 10), max(1, h // 10)
@@ -226,7 +232,15 @@ def _moving_light(before, current, box, slide):
         # If only a blank corner is shared, both images must independently
         # retain enough ink to verify the same fine detail under the glints.
         if coverage < 0.34 or (shade < 115).mean() < 0.055:
-            if not (first.any() and second.any() and _shared_strokes(a, b)):
+            # A single broad glint can hide most ink on a thin bamboo tile.
+            # Only for a stationary, unrelated tile while passing, require a
+            # larger shared area and a strong match of the entire ink pattern.
+            if first.any() and second.any():
+                if not _shared_strokes(a, b):
+                    continue
+            elif not (
+                passing and not slide and coverage >= 0.34 and _shared_strokes(a, b, 0.90)
+            ):
                 continue
         # Scaling a raised tile can move the strokes by half a pixel.
         # Accept a vertical sample from an adjacent row only at the expected
@@ -320,8 +334,8 @@ def _wait_preview(old, new, step, low, scale):
     return np.mean(after[delta] < 72) > 0.42
 
 
-def matches(reference, current, layout, step, *, hover=False, why=None):
-    """No screen coordinates or image data are retained after the dispatch."""
+def matches(reference, current, layout, step, *, hover=False, why=None, changed=None):
+    """Optionally report the first rejection and its changed hand box to the caller."""
     def reject(reason):
         if why is not None:
             why.append(reason)
@@ -354,8 +368,17 @@ def matches(reference, current, layout, step, *, hover=False, why=None):
     )
     if not _piece(old, new, center, limit=0.78):
         return reject("中央计分盘有变化")
-    tiles = unpack(step.move.before.hand) if step.kind == "hand" else []
-    bonus = bonus_faces(unpack(step.move.before.dora)) if tiles else set()
+    board = step.move.before
+    # Passing a call or declining a declaration can coincide with a glint on
+    # an unrelated dora. A planned follow-up discard still needs its own check.
+    passing = (
+        step.kind == "button"
+        and step.label == "过"
+        and step.move.action in ("过", "打")
+        and not any(w.kind in ("count", "dora") for w in board.warnings)
+    )
+    tiles = unpack(board.hand) if step.kind == "hand" or passing else []
+    bonus = bonus_faces(unpack(board.dora)) if tiles else set()
     for i, b in enumerate(layout.boxes):
         chosen = i == step.index and step.kind == "hand"
         if not _piece(
@@ -366,16 +389,28 @@ def matches(reference, current, layout, step, *, hover=False, why=None):
             chosen,
             0.86 if chosen else 0.80,
             (reference, current),
-        ) and (chosen or not _same_red_glint(reference, current, b)):
+        ):
+            unrelated = i < len(tiles) and i not in step.move.indices and not chosen
+            if not chosen and _same_red_glint(
+                reference, current, b, red_five=unrelated and tiles[i][0] == "0"
+            ):
+                continue
             if (
                 i < len(tiles)
+                and (not passing or i not in step.move.indices)
                 and tiles[i] in bonus
                 and tiles[i][0] not in "05"
                 and _moving_light(
-                    reference, current, b, round(0.055 * s) if hover and chosen else 0
+                    reference,
+                    current,
+                    b,
+                    round(0.055 * s) if hover and chosen else 0,
+                    passing=passing,
                 )
             ):
                 continue
+            if changed is not None:
+                changed.append(b)
             return reject(f"第 {i+1} 张手牌有变化")
     if step.kind == "hand":
         # A menu can appear between recognition and dispatch. Exclude the

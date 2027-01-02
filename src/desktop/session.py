@@ -111,7 +111,7 @@ class Session(QObject):
     def _pressed(self, label, tile):
         self._trace("press", self.clock(), label, tile)
 
-    def _rejected(self, rect, image, reason):
+    def _rejected(self, rect, image, reason, detail=None):
         """The pointer already sampled this frame. Never sample a second time here."""
         if not self.watching or self.offline or self.covered or rect != self.target:
             return
@@ -122,7 +122,7 @@ class Session(QObject):
                 image.shape[:2] != rect[-2:][::-1] or not np.any(image[::45, ::45] > 55)
             ):
                 image = None
-            self._trace("rejected", self.clock(), image, reason)
+            self._trace("rejected", self.clock(), image, reason, detail)
         except Exception:
             self.debug.errors += 1
 
