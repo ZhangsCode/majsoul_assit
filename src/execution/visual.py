@@ -199,15 +199,35 @@ def _shared_strokes(a, b, minimum=0.82):
     return float(np.sum(edges[0] * edges[1])) >= minimum
 
 
-def _normal_five_sou(before, current, box):
-    """Prove the four green bamboos and the central red one in both stationary faces."""
+def _normal_five(before, current, box, tile):
+    """Prove colored corners and a red center on both stationary ordinary fives."""
     x, y, w, h = box
     u, v = max(1, w // 10), max(1, h // 10)
     a, b = [pic[y + v : y + h - v, x + u : x + w - u] for pic in (before, current)]
     for face in (a, b):
-        blue, green, red = cv2.split(face.astype(np.int16))
-        bamboo = green - np.maximum(blue, red) > 26
+        direct = face.astype(np.int16)
+        blue, green, red = cv2.split(direct)
         center = red - np.maximum(blue, green) > 32
+        if tile == "5p":
+            # A diagonal beam can brighten two corner pips almost completely.
+            # Both must still be achromatic, with black ink on the other diagonal.
+            chroma = np.ptp(direct, axis=2)
+            black = (direct.max(2) < 115) & (chroma < 24)
+            h0, w0 = face.shape[:2]
+            central = np.s_[h0 // 3 : 2 * h0 // 3, w0 // 3 : 2 * w0 // 3]
+            if center[central].mean() < 0.14:
+                return False
+            for row in (slice(0, h0 // 3), slice(-h0 // 3, None)):
+                for col in (slice(0, w0 // 3), slice(-w0 // 3, None)):
+                    if center[row, col].mean() > 0.02 or (chroma[row, col] > 36).mean() > 0.06:
+                        return False
+            if (
+                black[: h0 // 3, : w0 // 3].mean() < 0.12
+                or black[-h0 // 3 :, -w0 // 3 :].mean() < 0.12
+            ):
+                return False
+            continue
+        bamboo = green - np.maximum(blue, red) > 26
         d = face.shape[1] // 3
         if center[:, d:-d].mean() < 0.08 or bamboo[:, d:-d].mean() > 0.03:
             return False
@@ -217,6 +237,43 @@ def _normal_five_sou(before, current, box):
             if any(part.mean() < 0.12 for part in np.array_split(bamboo[:, edge], 2)):
                 return False
     return _shared_strokes(a, b, 0.90) and _moving_light(before, current, box, 0)
+
+
+def _shaded_glint(before, current, box):
+    """Only a moving diagonal light may differ on a disabled, darkened dora."""
+    x, y, w, h = box
+    u, v = w // 10, h // 10
+    a, b = [
+        pic[y + v : y + h - v, x + u : x + w - u].astype(np.int16) for pic in (before, current)
+    ]
+    if not a.size or a.shape != b.shape:
+        return False
+    for img in (a, b):
+        shade = img.min(2)
+        if (shade < 70).mean() < 0.12 or ((shade >= 123) & (shade <= 142)).mean() < 0.14:
+            return False
+    # The client adds almost the same intensity to all channels. A colored
+    # overlay or a freshly enabled tile cannot be explained by this profile.
+    diff = a - b
+    if np.ptp(diff, axis=2).max() > 6:
+        return False
+    delta = diff.mean(2)
+    unchanged = np.abs(delta) < 5
+    if unchanged.mean() < 0.55 or np.max(np.abs(delta)) < 76:
+        return False
+    yy, xx = np.indices(delta.shape)
+    bins = np.rint(xx + 0.53 * yy).astype(int)
+    profile = np.bincount(bins.ravel(), delta.ravel()) / np.maximum(1, np.bincount(bins.ravel()))
+    residual = np.abs(delta - profile[bins])
+    if np.max(residual) > 42 or np.std(residual) > 8:
+        return False
+    # A new printed stroke within the band still changes the fine edges.
+    edges = []
+    for img in (a, b):
+        gray = img.min(2).astype(np.float32)
+        detail = gray - cv2.GaussianBlur(gray, (0, 0), max(0.9, 0.035 * gray.shape[1]))
+        edges.append(detail / max(float(np.linalg.norm(detail)), 1e-6))
+    return float(np.sum(edges[0] * edges[1])) >= 0.95
 
 
 def _moving_light(before, current, box, slide, *, passing=False):
@@ -417,10 +474,24 @@ def matches(reference, current, layout, step, *, hover=False, why=None, changed=
                 continue
             if (
                 unrelated
-                and tiles[i] == "5s"
-                and "5s" in bonus
+                and step.kind == "hand"
+                and not step.confirm
+                and not board.actions
+                and not board.warnings
+                and len(layout.enabled) == len(tiles)
+                and not layout.enabled[i]
+                and layout.enabled[step.index]
+                and tiles[i] in bonus
+                and tiles[i][0] not in "05"
+                and _shaded_glint(reference, current, b)
+            ):
+                continue
+            if (
+                unrelated
+                and tiles[i] in ("5s", "5p")
+                and tiles[i] in bonus
                 and not any(w.kind in ("count", "dora") for w in board.warnings)
-                and _normal_five_sou(reference, current, b)
+                and _normal_five(reference, current, b, tiles[i])
             ):
                 continue
             if (

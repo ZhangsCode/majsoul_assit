@@ -151,6 +151,29 @@ def _rim_score(im, box, scale, neighbors=()):
     return weight * (coverage[0] + coverage[1])
 
 
+def _outer_left_rim(im, box, scale):
+    """The exposed bevel puts a late left discard's bottom rail below the usual crop."""
+    x, y, w, h = box
+    if not (0.062 < w / scale < 0.086 and 0.029 < h / scale < 0.048):
+        return False
+    pad = round(0.023 * scale)
+    near, far = round(0.017 * scale), round(0.043 * scale)
+    if x < pad or y < 0 or x + w > im.shape[1] or y + h + far > im.shape[0]:
+        return False
+    patch = im[y : y + h + far, x - pad : x + w]
+    blue, green, red = cv2.split(patch.astype(np.int16))
+    lit = (green > 135) & (blue > 108) & (green - red > 38) & (green - blue > 3)
+    bottom = lit[h + near : h + far, pad:]
+    side = lit[h // 3 : h + near, : pad + 1]
+    return (
+        bottom.any(axis=0).mean() > 0.72
+        and side.any(axis=1).mean() > 0.76
+        and side[:, :2].mean() < 0.10
+        and bottom[-2:].mean() < 0.18
+        and bottom.mean() < 0.74
+    )
+
+
 def glow_evidence(im, d):
     """Return (source, conflict). Never silently promote an earlier tile."""
     candidates = []
@@ -160,6 +183,14 @@ def glow_evidence(im, d):
         rects = d["river_boxes"][seat]
         for i, rect in enumerate(rects):
             score = _rim_score(im, rect, s, rects)
+            if (
+                seat == 3
+                and i == 17
+                and len(rects) == 18
+                and not score
+                and _outer_left_rim(im, rect, s)
+            ):
+                score = 0.55
             if seat in (1, 3) and _pointed_rim(im, rect, s):
                 # A shared vertical glow illuminates the neighbor, but only
                 # the discard has the small downward triangle centered above.

@@ -233,6 +233,78 @@ class TestClickFrames(unittest.TestCase):
             after[area] = 255
             self.assertFalse(matches(before, after, layout, step))
 
+    def test_glint_on_an_unselected_five_pin_before_discard_and_declining_kan(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/ordinary-glint-5p.png"
+        strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        for pair, hand, idx, width, target, code, actions in zip(
+            np.vsplit(strip, 3),
+            ("245677p5s0m", "0m45677p5s3z", "45677p57s4z"),
+            (2, 2, 1),
+            (85, 85, 86),
+            (0, 7, 7),
+            ("2p", "3z", "4z"),
+            ((), ("杠", "过"), ()),
+        ):
+            b = position(hand, actions, groups=("888m", "505p"), dora="4p")
+            result = read(b, "打", [target], code, declinedKan=bool(actions))
+            planner = Planner()
+            planner.observe(result, SIZE, 1)
+            step = planner.observe(result, SIZE, 1.35)
+            self.assertEqual(step.label, "过" if actions else "舍牌")
+            layout = result.observation.layout
+            boxes = list(layout.boxes)
+            x, y, _, h = boxes[idx]
+            boxes[idx] = x, y, width, h
+            layout = replace(layout, boxes=tuple(boxes))
+            before = board(unpack(b.hand))[23:].copy()
+            after = before.copy()
+            area = np.s_[y : y + h, x : x + width]
+            a, z = (im[:, :width] for im in np.hsplit(pair, 2))
+            before[area], after[area] = a, z
+            self.assertTrue(matches(before, after, layout, step, hover=True))
+            for other in ("0p", "5s", "9p", "1p"):
+                after[area] = cv2.resize(tile(other)[16:125, 3:77], (width, h))
+                self.assertFalse(matches(before, after, layout, step, hover=True))
+            red = z.copy()
+            red[red.max(axis=2) < 115, 2] = 210
+            after[area] = red
+            self.assertFalse(matches(before, after, layout, step))
+
+    def test_riichi_disabled_dora_glints_keep_the_original_discard(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/disabled-glint-8p.png"
+        strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        b = position("34467m678p34555s0m", dora="7p")
+        result = read(b, "打", [2], "4m")
+        planner = Planner()
+        planner.observe(result, SIZE, 1)
+        step = planner.observe(result, SIZE, 1.35)
+        layout = result.observation.layout
+        boxes = list(layout.boxes)
+        boxes[7] = (892, 867, 85, 134)
+        ordinary = replace(layout, boxes=tuple(boxes))
+        layout = replace(ordinary, enabled=tuple(i in (0, 1, 2, 4) for i in range(14)))
+        self.assertEqual(step.index, 2)
+        before = board(unpack(b.hand))[23:].copy()
+        after = before.copy()
+        area = np.s_[867:1001, 892:977]
+        for pair in np.vsplit(strip, 2):
+            a, z = np.hsplit(pair, 2)
+            before[area], after[area] = a, z
+            self.assertTrue(matches(before, after, layout, step))
+            self.assertTrue(matches(after, before, layout, step))
+            self.assertFalse(matches(before, after, ordinary, step))
+            self.assertFalse(matches(before, after, layout, replace(step, confirm=True)))
+            for change in (dict(dora="3s"), dict(warnings=(Issue("count"),))):
+                altered = replace(step, move=replace(step.move, before=replace(b, **change)))
+                self.assertFalse(matches(before, after, layout, altered))
+            for other in ("7p", "0p", "4s", "1z"):
+                after[area] = cv2.resize(tile(other)[16:125, 3:77], (85, 134)) * 0.6
+                self.assertFalse(matches(before, after, layout, step))
+            for overlay in (255, (226, 110, 32), 0):
+                after[area] = z
+                after[area][55:69, 32:47] = overlay
+                self.assertFalse(matches(before, after, layout, step))
+
     def test_locked_kan_real_row_and_menu(self):
         path = Path(__file__).resolve().parents[2] / "validation/details/locked-kan-4p.png"
         frame = np.full((1009, 1920, 3), 70, np.uint8)

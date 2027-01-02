@@ -378,6 +378,36 @@ def river_grid(im, boxes, scale, top):
     # Preserve the original borders of single cells. Raise the threshold
     # locally only when a side pair is joined across a downsampled seam.
     parts = []
+    # In a full left river, a one-pixel bridge between the near bevels can
+    # merge the two bottom faces across columns. Require two independently
+    # separated paper regions, aligned in consecutive lanes at the same depth.
+    wide = regions[(regions[:, 2] > 0.125 * scale) & (regions[:, 2] < 0.16 * scale)]
+    for x, y, w, h, area in wide:
+        if not (
+            0.031 < h / scale < 0.057
+            and 0.26 < (cx - x0 - x - w / 2) / scale < 0.37
+            and 0.415 < (y0 + y - top) / scale < 0.48
+            and area > 0.34 * w * h
+        ):
+            continue
+        patch = paper[y : y + h, x : x + w] & (lo[y : y + h, x : x + w] >= 186)
+        split = cv2.connectedComponentsWithStats(patch, connectivity=4)[2][1:]
+        pair = sorted(
+            (x + dx, y + dy, a, b, n)
+            for dx, dy, a, b, n in split
+            if 0.43 * w < a < 0.56 * w and 0.028 * scale < b < 0.053 * scale and n > 0.35 * a * b
+        )
+        if len(pair) != 2:
+            continue
+        left, right = pair
+        if (
+            abs(left[1] - right[1]) > 0.005 * scale
+            or abs(left[0] + left[2] - right[0]) > 0.006 * scale
+        ):
+            continue
+        keys = [_slot((x0 + i, y0 + j, a, b), cx, scale, top) for i, j, a, b, _ in pair]
+        if keys == [(3, 2, 5), (3, 1, 5)] and not any(k in primary for k in keys):
+            parts.extend(pair)
     if scale < 500:
         for x, y, w, h, area in regions[1:]:
             if not (

@@ -172,6 +172,52 @@ class TestIncidents(unittest.TestCase):
         )
         self.assertEqual(chi_followup(b, other), "随后对家杠了上家的七索")
 
+    def test_ambiguous_menu_cannot_shorten_river_and_create_a_false_discard(self):
+        full = scene("4z1p6z4p8s7m1z")
+        hidden = scene("4z1p6z4p8s7m")
+        hidden = replace(
+            hidden,
+            observation=replace(
+                hidden.observation,
+                layout=replace(hidden.observation.layout, uncertain_controls=True),
+            ),
+        )
+        self.feed(full, 0, 3)
+        self.feed(hidden, 1.5, 6)
+        self.feed(full, 4.5, 3)
+        self.assertFalse(self.rows())
+        self.feed(scene("4z1p6z4p8s7m1z3p"), 6, 3)
+        self.assertEqual([row["type"] for row in self.rows()], ["discard"])
+
+    def test_pon_during_temporary_table_loss_still_explains_a_turn_alert(self):
+        old = RoundEvent(15, "discard", 3, "9p")
+        call = RoundEvent(16, "call", 2, "999p", source=3, taken="9p")
+        before = scene(
+            hand="456m78p13s",
+            melds=("123m", "333z"),
+            last=Discard(3, "9p"),
+            actions=("吃", "过"),
+            rivers=("", "", "", "9p"),
+            history=RoundLog((old,), True),
+            call_groups=(("123m", "333z"), (), (), ()),
+        ).observation.board
+        offered = read(before, "过", [], None)
+        self.feed(offered, 0, 4)
+        self.w.frame(2.66, self.pic, "jianyang")
+        self.w.frame(2.98, self.pic, "jianyang")
+        self.assertIsNone(self.w.turn)
+        after = replace(
+            before,
+            actions=(),
+            last=None,
+            rivers=("",) * 4,
+            history=RoundLog((old, call), True),
+            call_groups=(("123m", "333z"), (), ("999p",), ()),
+        )
+        self.feed(read(after, "等待", [], None), 3.1, 10)
+        self.assertEqual([row["type"] for row in self.rows()], ["turn"])
+        self.assertEqual(self.clip()["info"]["followup"], "随后对家碰了上家的九筒")
+
     def test_exact_rejected_image_is_extra_not_a_press_or_a_new_timeout(self):
         self.feed(scene(draw=True), 0, 4)
         sample = np.full_like(self.pic, 105)

@@ -369,6 +369,10 @@ class Watchdog:
         if key in ("page", "unknown", "table"):
             since = self._since(now)
         self.active = self.log(key, reason, now, now - start, self.engine)
+        if key == "turn" and not self.pressed and self.chi:
+            # A pon animation can hide the entire table for longer than the
+            # turn signal survives. Keep the offered chi until the clip ends.
+            self.followup = self.active["number"], *self.chi, ""
         self.deadline = now + 28
         self.active["since"] = since
         self._event(now, alert=reason)
@@ -625,7 +629,10 @@ class Watchdog:
                     self._at_table()
                     self.fired.difference_update({"page", "unknown", "away"})
                     changed = True
-            self._river(now, b, obs.status)
+            # A combination menu covers our second river row. Do not let a
+            # temporary shorter reading become the new discard baseline.
+            if not obs.layout.uncertain_controls and not obs.layout.choices:
+                self._river(now, b, obs.status)
             progress = (
                 b.round,
                 b.hand_number,

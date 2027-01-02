@@ -1,14 +1,15 @@
 """Negative controls for grid recovery, call history and animated tiles."""
 
 import unittest
+from pathlib import Path
 
 import cv2
 import numpy as np
-from core.contracts import Board, Issue
+from core.contracts import Board, Issue, unpack
 from recognition.choices import bright_face
 from recognition.grid import hand_grid, red_glint, reflected_face, river_grid, side_cells
 from recognition.settlement import read_layer
-from recognition.table import _dora
+from recognition.table import _boxes, _dora, _rivers
 from recognition.tiles import _match, _orient, _check_bamboo
 from recognition.tracking import Timeline, _rim_score, glow_evidence
 from test_recognition import FACES, board, tile
@@ -141,6 +142,39 @@ class TestGrid(unittest.TestCase):
 
 
 class TestRim(unittest.TestCase):
+
+    def test_bottom_left_glow_over_merged_seven_pin_and_seven_sou(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/left-tail-7s.png"
+        strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        expected = "65z6m2p2s2p4z203s67p1z339p27s"
+        source = dict(seat=3, tile="7s")
+        for i, crop in enumerate(np.vsplit(strip, 3)):
+            whole = np.full((1009, 1920, 3), (100, 64, 32), np.uint8)
+            whole[245:550, 491:812] = crop
+            for scale in (1, 5 / 6, 2 / 3, 0.5):
+                pic = cv2.resize(whole, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                warnings = []
+                rivers, _, _, boxes = _rivers(pic, _boxes(pic), 1009 * scale, 0, warnings)
+                self.assertEqual(len(rivers[3]), 18)
+                self.assertEqual(rivers[3][-1], "7s")
+                if i < 2 and scale > 0.5:
+                    self.assertEqual(rivers[3], unpack(expected))
+                    self.assertFalse(warnings)
+                data = dict(
+                    boxes=[(round(271 * scale), 866, 86, 135)],
+                    river_boxes=boxes,
+                    rivers=["", "", "", expected],
+                )
+                self.assertEqual(glow_evidence(pic, data), (source if i < 2 else None, False))
+                if i == 0 and scale == 1:
+                    for area in (np.s_[505:540, 516:655], np.s_[450:507, 505:549]):
+                        removed = pic.copy()
+                        removed[area] = (100, 64, 32)
+                        self.assertEqual(glow_evidence(removed, data), (None, False))
+                    # A split cannot supply a source if the text lost two faces.
+                    data["rivers"][3] = "65z6m2p2s2p4z203s6p1z339p2s"
+                    self.assertEqual(glow_evidence(pic, data), (None, True))
+
     def setUp(self):
         self.pic = np.full((600, 1920, 3), (90, 55, 27), np.uint8)
         self.boxes = [(600, 320, 70, 42), (600, 411, 70, 42)]
