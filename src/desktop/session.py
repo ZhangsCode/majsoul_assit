@@ -123,6 +123,8 @@ class Session(QObject):
 
     def set_debug(self, enabled):
         self.debug.enable(enabled)
+        if enabled and self.player:
+            self._record_mode(self.player.active)
         self._sync_recording()
 
     def set_recording(self, enabled):
@@ -198,7 +200,15 @@ class Session(QObject):
             if self.target:
                 self.retry.start(1)
 
+    def _record_mode(self, active):
+        if not self.closing and self.debug and self.debug.enabled:
+            try:
+                self.debug.mode(active)
+            except Exception:
+                self.debug.errors += 1
+
     def _mode(self, active, note):
+        self._record_mode(active)
         if not self.recording:
             self._sync_recording()
         self._trace("control", self.clock(), note)
@@ -293,7 +303,12 @@ class Session(QObject):
         elif now >= self.focus_at and not self.switching:
             self.focus_at = now + REFOCUS_SECONDS
             outcome = self.refocus(self.last_window)
-            self._trace("focus_attempt", now, outcome)
+            self._trace(
+                "focus_attempt",
+                now,
+                outcome,
+                getattr(self.refocus, "caption_pressed", False) is True,
+            )
 
     def review(self):
         if self.closing or not self.running:

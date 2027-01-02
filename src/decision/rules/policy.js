@@ -171,6 +171,39 @@ function waiting(s, input, row, partial) {
   return {ok:true,action:'等待',indices:[],shanten:row.shanten,total:row.total,kinds:row.uke.length,partial,reason};
 }
 
+// A riichi hand has no free discard. A real self-draw kan menu is a
+// separate decision, even when the client handles all ordinary draws.
+function lockedKan(s, buttons, hand, melds, size) {
+  if (!buttons.has('杠')) return fail('已立直，停止提示');
+  if (size!==14 || s.last || buttons.size!==2 || !buttons.has('过') ||
+      melds.some((m,i)=>MJ.parse(m).length!==4 || s.concealedKan?.[i]!==true) ||
+      s.lastTile || s.left===0 || MJ.parse(s.dora||'').length>=5)
+    return fail('复核立直后暗杠');
+  const index=hand.length-1, drawn=hand[index], x=MJ.base(drawn);
+  const indices=hand.map((t,i)=>MJ.base(t)===x ? i : -1).filter(i=>i>=0);
+  if (indices.length!==4) return fail('复核立直后摸牌');
+  const group=MJ.pack(indices.map(i=>hand[i]));
+  const rest=MJ.pack(hand.filter(t=>MJ.base(t)!==x));
+  const before=MJ.analyze({hand:MJ.pack(hand.slice(0,-1)),melds}).rows[0];
+  if (before.shanten!==0 || !before.waits.length || before.waits.some(w=>w.tile===x))
+    return fail('复核立直听口与自摸');
+  const pass=reason=>({ok:true,action:'过',indices:[],reason,declinedKan:true,kanReason:reason});
+  if (s.riichi.slice(1).some(Boolean)) return pass('他家也立直，避免增加杠宝牌');
+  if (s.warnings?.length || !s.dora || !Number.isInteger(s.left))
+    return pass('信息待核，立直后不杠');
+  let after;
+  try { after=MJ.analyze({...s,hand:rest,melds:[...melds,group]}); }
+  catch { return pass('可见牌待核，立直后不杠'); }
+  const row=after.rows[0];
+  if (row.shanten!==0 || row.waits.length!==before.waits.length ||
+      row.waits.some((w,i)=>w.tile!==before.waits[i].tile))
+    return pass('听口不一致，立直后不杠');
+  if (!row.total || row.furiten) return pass('待牌已见尽或振听，立直后不杠');
+  return {ok:true,action:'暗杠',tile:MJ.code(drawn),name:MJ.name(x),indices,index,
+    shanten:0,kinds:row.uke.length,total:row.total,waitNames:row.uke.map(w=>MJ.name(w.tile)),
+    reason:'立直后听口不变，暗杠补摸',...bonuses(after)};
+}
+
 function advise(s) {
   if (!s || typeof s.hand !== 'string' || !s.hand) return fail('未读到手牌');
   if (Number.isInteger(s.remaining)) s = {...s, left:s.remaining, lastTile:s.remaining===0};
@@ -188,7 +221,7 @@ function advise(s) {
     return fail('自家副露不一致');
   const buttons = new Set(Array.isArray(s.actions) ? s.actions : []);
   if (buttons.has('荣和') || buttons.has('自摸')) return victory(s,buttons,hand,melds,size);
-  if (s.riichi?.[0]) return fail('已立直，停止提示');
+  if (s.riichi?.[0]) return lockedKan(s,buttons,hand,melds,size);
   const offer = buttons.has('流局');
   const shape = !melds.length ? opening.orphans(hand) : null;
   if (offer && (!shape || !opening.validOffer(s,buttons,hand,shape))) return fail('复核九种九牌条件');

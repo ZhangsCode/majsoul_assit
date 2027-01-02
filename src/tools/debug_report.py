@@ -233,8 +233,11 @@ def image_status(row, home):
     return name if path.is_file() and not path.is_symlink() else "图片已轮换或移走"
 
 
+TIMELINE = ("incident", "gap", "page", "mode")
+
+
 def show_incidents(rows, home=HOME):
-    clips = [r for r in rows if r["kind"] in ("incident", "gap", "page")]
+    clips = [r for r in rows if r["kind"] in TIMELINE]
     if not clips:
         return
     print("\n异常回放、弹窗与结算（编号与 JSONL 一致，时间为本机时间）")
@@ -243,6 +246,9 @@ def show_incidents(rows, home=HOME):
         print("页面点击", "、".join(f"{name} {n} 次" for name, n in pages.items()))
     for row in clips:
         label = f"  #{row['id']} {row['time'][11:19]}"
+        if row["kind"] == "mode":
+            print(label, "自动打牌已开启" if row["automatic"] else "仅提示，自动打牌已关闭")
+            continue
         if row["kind"] == "page":
             continue
         print(f"{label} {row['reason']} · {row['duration']:.1f} 秒")
@@ -404,7 +410,7 @@ def inspect_case(rows, index):
         row = by_id.get(row.get("frame"))
     if not row:
         raise ValueError("该记录已轮换或编号不存在。")
-    if row["kind"] in ("incident", "gap", "page"):
+    if row["kind"] in TIMELINE:
         show_incidents([row])
         return
     print("记录时", row.get("reason", ""), row.get("reply", {}))
@@ -551,7 +557,7 @@ def main():
         prefix, rows = load(run=args.run)
         print(prefix)
         if args.clips:
-            if not any(r["kind"] in ("incident", "gap", "page") for r in rows):
+            if not any(r["kind"] in TIMELINE for r in rows):
                 print("本次运行还没有异常回放或页面点击。")
             show_incidents(rows)
         elif args.case is not None:

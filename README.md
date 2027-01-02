@@ -12,6 +12,10 @@
 
 > **默认仅提示。按 F8 开启自动打牌，再按 F8 关闭。** 开启后会移动真实鼠标，并在失焦约 3 秒后自动切回雀魂。需要用其他窗口时，先按 F8 关闭。当前主要适配 Windows 上 Steam 版中文四人桌。画面识别和自动操作可能违反平台规则，请仅在允许的环境中使用。
 
+**v0.9.14** 修复自家立直后出现「杠 / 跳过」却一直等到超时的问题。下面这手听四万，摸到第四张四筒，暗杠后仍听四万。助手会提示「暗杠 四筒」。如果同时有其他人立直，规则会倾向「跳过 · 不杠」，留给客户端自动摸切。打开 Debug 还可以核对自动开关变化以及失焦前后各自的回放。
+
+![立直后摸到第四张四筒，出现杠和跳过两个按钮](validation/details/locked-kan-4p.png)
+
 **v0.9.13** 修复[上家立直三万的闪电特效](validation/details/left-reach-3m.png)把相邻弃牌连在一起的问题。回放还能标出[等待其他玩家确认](validation/details/wait-players.png)和自家等候摸牌，便于区分正常等待和轮到自己却没有响应。
 
 **v0.9.12** 能区分[离开后自动摸切](validation/details/return.png)和[强制下线](validation/details/offline.png)。前者还在局内，可点「我回了」继续打。后者须手动回桌。另加了一次有条件的标题栏点击，处理雀魂清晰可见但失去前台的情况。
@@ -97,7 +101,7 @@
 | Node.js | 22 及以上。用于规则、Kobalab 牌效和建议复核。JianYangAI 在本地 Python 子进程中推理 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.13 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.13-windows.zip` 核对校验文件中的摘要。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.14 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.14-windows.zip` 核对校验文件中的摘要。
 
 完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 

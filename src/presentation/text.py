@@ -96,7 +96,7 @@ def caption(item):
     if a == "状态":
         return item["message"]
     if a == "过":
-        return "跳过"
+        return "跳过 · 不杠" if item.get("declinedKan") else "跳过"
     if a == "流局":
         return "九种九牌 · 流局"
     if item.get("declinedDraw"):

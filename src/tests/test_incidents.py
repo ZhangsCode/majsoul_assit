@@ -474,6 +474,41 @@ class TestIncidents(unittest.TestCase):
         self.assertEqual(len(self.w.clips.frames), 0)
         self.assertTrue(self.clip()["end"])
 
+    def test_caption_press_saves_before_and_only_new_frames_after_recovery(self):
+        self.feed(scene(), 0, 8)
+        self.w.unavailable(4, "雀魂离开前台")
+        self.w.focus_attempt(7, "前台窗口不可见，等待切回")
+        self.assertFalse(self.rows())
+        self.w.focus_attempt(10, "前台窗口不可见，已点雀魂标题栏", True)
+        self.assertEqual(self.rows()[0]["type"], "focus")
+        before = self.clip()
+        self.assertNotIn("超过 10 秒", before["info"]["reason"])
+        self.assertLess(before["frames"][-1][0], -6000)
+        self.pic[:] = 95
+        self.feed(scene(), 10.5, 2)
+        self.w.press(11.45, "过", "")
+        self.feed(scene(), 11.5, 14)
+        self.assertEqual([r["type"] for r in self.rows()], ["focus", "resumed"])
+        self.assertEqual(self.rows("gap")[0]["duration"], 6.5)
+        after = self.clip(1)
+        self.assertIn("已记录点击", after["info"]["reason"])
+        self.assertTrue(any(e.get("press") == "过" for _, e in after["events"]))
+        self.assertGreaterEqual(len(after["frames"]), 8)
+        for _, _, raw in after["frames"]:
+            frame = cv2.imdecode(np.frombuffer(base64.b64decode(raw), np.uint8), 1)
+            self.assertAlmostEqual(int(frame[190, 300, 0]), 95, delta=2)
+
+    def test_focus_tail_defers_to_offline_or_unknown_screen(self):
+        for a in (
+            Analysis(Observation(), {}),
+            Analysis(Observation(settlement=Settlement(OFFLINE, (1, 2))), {}),
+        ):
+            self.w.reset("切换牌桌")
+            self.feed(scene(), 0, 8)
+            self.w.unavailable(4, "雀魂离开前台")
+            self.feed(a, 17, 16)
+        self.assertEqual([r["type"] for r in self.rows()], ["focus", "focus", "offline"])
+
     def test_recovery_attempt_remains_in_gap_if_later_focus_requests_fail(self):
         self.feed(scene(), 0, 3)
         self.w.unavailable(2, "雀魂离开前台")
@@ -694,10 +729,17 @@ class TestIncidents(unittest.TestCase):
             session.set_automatic(False)
             session.capture_extra()
             self.assertFalse(session.record.isActive())
+            self.assertEqual([r["automatic"] for r in self.rows("mode")], [True, False])
             session.set_debug(False)
             session.set_automatic(True)
             session.capture_extra()
             self.assertEqual(len(calls), 9)
+            self.assertEqual([r["automatic"] for r in self.rows("mode")], [True, False])
+            session.set_debug(True)
+            self.assertEqual([r["automatic"] for r in self.rows("mode")], [True, False, True])
+            with patch("builtins.print") as out:
+                show_incidents(self.rows("mode"), self.home)
+            self.assertIn("仅提示", str(out.call_args_list))
         finally:
             session.debug = None
             session.close()

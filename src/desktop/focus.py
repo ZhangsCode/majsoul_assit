@@ -109,17 +109,20 @@ class FocusRecovery:
     def reset(self):
         self.hidden = None
         self.attempted = False
+        self.caption_pressed = False
 
     def __call__(self, previous):
         prior = self.hidden
         self.hidden = None
+        self.caption_pressed = False
 
         def recover(hwnd, front):
             self.hidden = hwnd, front
             if self.attempted or prior != self.hidden:
                 return False
             self.attempted = True
-            return _activate_caption(hwnd, front)
+            self.caption_pressed = _activate_caption(hwnd, front)
+            return self.caption_pressed
 
         return request_focus(previous, recover=recover)
 

@@ -1,14 +1,18 @@
 """Synthetic menu and hover frames. No screen sampling or system input."""
 
+from dataclasses import replace
+from pathlib import Path
 import unittest
 import cv2
 import numpy as np
 
-from core.contracts import unpack
+from core.contracts import Analysis, unpack
 from execution.planner import Planner
 from execution.visual import matches
+from presentation.text import caption, view_data
 from recognition.actions import button_matches, patterns
 from recognition.menu import read_menu
+from recognition.reader import TableReader
 from recognition.table import recognize_frame
 from test_recognition import board, tile
 from test_execution import position, read, SIZE
@@ -38,6 +42,41 @@ class TestClickFrames(unittest.TestCase):
         p.observe(self.r, SIZE, 1)
         self.a = p.observe(self.r, SIZE, 1.35)
         self.img = input_board()
+
+    def test_locked_kan_real_row_and_menu(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/locked-kan-4p.png"
+        frame = np.full((1009, 1920, 3), 70, np.uint8)
+        frame[690:, 240:1560] = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        reader = TableReader()
+        self.addCleanup(reader.close)
+        obs = reader.read(frame, 1)
+        self.assertEqual(obs.board.hand, "30m222444p345s22z4p")
+        self.assertEqual(obs.layout.verified, {"杠", "过"})
+        # Only the hand and buttons are published. Supply the off-crop state.
+        b = replace(
+            obs.board,
+            round="E",
+            seat="S",
+            dora="2s",
+            remaining=35,
+            riichi=(True, False, False, False),
+            warnings=(),
+        )
+        for reply, label, target in (
+            (dict(action="暗杠", tile="4p", indices=[5, 6, 7, 13]), "杠", (1000, 761)),
+            (dict(action="过", declinedKan=True, indices=[]), "过", (1276, 761)),
+        ):
+            r = Analysis(replace(obs, board=b), dict(ok=True, **reply))
+            if label == "过":
+                self.assertEqual(caption(view_data(r)), "跳过 · 不杠")
+            p = Planner()
+            self.assertIsNone(p.observe(r, SIZE, 1.0))
+            step = p.observe(r, SIZE, 1.35)
+            self.assertEqual((step.kind, step.label, step.point), ("button", label, target))
+            self.assertTrue(matches(frame, frame, obs.layout, step, hover=True))
+            lost = frame.copy()
+            lost[690:850, 850:1400] = 70
+            self.assertFalse(matches(frame, lost, obs.layout, step, hover=True))
 
     def test_menu_including_red_five_at_three_sizes(self):
         for items in [

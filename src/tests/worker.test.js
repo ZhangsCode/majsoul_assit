@@ -12,7 +12,30 @@ const waiting={...base,hand:'234p1z'};
 const north={hand:'38m159p12566s145z',dora:'3z',rivers:['','9s','6s',''],calls:['','222z','',''],seat:'W',round:'E',actions:['碰','过'],last:{seat:2,tile:'6s'}};
 const nineKan={hand:'67m123579999p662s',dora:'3z5s',rivers:['144z85s89m12s2m47s6z','9s8p83s4z236p3s1z6p36z1m4p','6s2m47z2m2p589s3z7m3p9s5m9s','1p87s97m1z8p17z3s218p1s1m1s'],calls:['','222z333m','','5555z'],round:'E',seat:'W',actions:['杠','过'],warnings:[{kind:'river',seat:2,indices:[1,4]}]};
 const san={hand:'234599m234p4s222z2s',melds:[],round:'E',seat:'W',rivers:['1s154z7s','50s4p6s','77s86p54s','6z9m3z9s4z8s'],calls:['','','678m',''],riichi:[false,false,false,false],dora:'3z',actions:['立直','过']};
+const locked={hand:'30m222444p345s22z4p',riichi:[true,false,false,false],actions:['杠','过'],remaining:35,dora:'2s'};
+const skipKan=a=>{
+  assert.equal(a.action,'过'); assert.equal(a.declinedKan,true);
+  assert.deepEqual(a.indices,[]); assert.equal(a.tile,undefined);
+};
 const cases=[
+  [locked,a=>{assert.equal(a.action,'暗杠');assert.equal(a.tile,'4p');assert.deepEqual(a.indices,[5,6,7,13]);assert.deepEqual(a.waitNames,['四万']);}],
+  [{...locked,hand:'11123456m789p45s1m'},a=>{skipKan(a);assert.match(a.kanReason,/听口/);}],
+  [{...locked,hand:'11123456m789p22z1m'},a=>assert.equal(a.ok,false)],
+  [{...locked,hand:'11123456m789p22z1m',actions:['自摸','杠','过']},a=>assert.equal(a.action,'自摸')],
+  [{...locked,hand:'30m222555p345s22z0p'},a=>{assert.equal(a.action,'暗杠');assert.equal(a.tile,'0p');}],
+  [{...locked,hand:'30m222055p345s22z5p'},a=>{assert.equal(a.action,'暗杠');assert.equal(a.tile,'5p');}],
+  [{...locked,hand:'30m444p345s22z4p',melds:['2222p'],concealedKan:[true],dora:'2s1s'},a=>assert.equal(a.action,'暗杠')],
+  [{...locked,hand:'30m444p345s22z4p',melds:['222p'],concealedKan:[false]},a=>assert.equal(a.ok,false)],
+  [{...locked,riichi:[true,false,true,false]},skipKan],
+  [{...locked,warnings:[{kind:'river',seat:3,indices:[1]}]},skipKan],
+  [{...locked,rivers:['4m','','','']},skipKan],
+  [{...locked,rivers:['','4444m','','']},skipKan],
+  [{...locked,remaining:null},skipKan],
+  [{...locked,dora:''},skipKan],
+  [{...locked,remaining:0},a=>assert.equal(a.ok,false)],
+  [{...locked,actions:['碰','杠','过']},a=>assert.equal(a.ok,false)],
+  [{...locked,actions:[]},a=>msg(a,/已立直/)],
+  [{...locked,hand:'30m2224444p345s22z'},a=>assert.equal(a.ok,false)],
   [san,a=>{assert.equal(a.tile,'5m');assert.equal(a.action,'立直');assert.equal(a.yakuHint,'保留三色同顺');assert.deepEqual(a.waitNames,['三索']);}],
   [{...san,actions:[]},a=>{assert.equal(a.tile,'5m');assert.equal(a.action,'打');assert.equal(a.yakuHint,'保留三色同顺');}],
   [{...san,dora:'1z'},a=>{assert.equal(a.tile,'5m');assert.equal(a.action,'打');assert.equal(a.declinedReach,true);}],

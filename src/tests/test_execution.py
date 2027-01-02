@@ -82,6 +82,70 @@ class TestExecution(unittest.TestCase):
         for _ in range(3):
             self.assertIsNone(self.frame(r), r)
 
+    def test_riichi_kan_only_presses_button_once_then_can_win(self):
+        b = position(
+            "30m222444p345s22z4p",
+            ("杠", "过"),
+            riichi=(True, False, False, False),
+            remaining=35,
+            dora="2s",
+        )
+        r = read(b, "暗杠", [5, 6, 7, 13], "4p", index=13)
+        step = self.stable(r)
+        self.assertEqual((step.kind, step.label), ("button", "杠"))
+        self.refuse(r)
+        after = position(
+            "30m222p345s22z4m",
+            ("自摸", "过"),
+            groups=("4444p",),
+            concealed_kan=(True,),
+            riichi=b.riichi,
+            remaining=34,
+            dora="2s3z",
+        )
+        self.assertEqual(self.stable(read(after, "自摸", [10], "4m")).label, "自摸")
+
+    def test_riichi_decline_has_no_followup_and_never_discards(self):
+        b = position(
+            "30m222444p345s22z4p", ("杠", "过"), riichi=(True, True, False, False), remaining=35
+        )
+        self.refuse(read(b, "过", [], None))
+        self.refuse(read(b, "过", [], None, declinedKan=True, followTile="4p"))
+        self.refuse(read(b, "打", [13], "4p", declinedKan=True))
+        skip = read(b, "过", [], None, declinedKan=True)
+        self.assertEqual(self.stable(skip).label, "过")
+        self.refuse(skip)
+        self.refuse(read(replace(b, actions=(), riichi=(False,) * 4), "打", [13], "4p"))
+        self.refuse(read(replace(b, actions=()), "打", [13], "4p"))
+        self.assertIsNone(self.p.pending)
+
+    def test_riichi_kan_checks_third_party_waits_and_draw(self):
+        b = position(
+            "30m222444p345s22z4p", ("杠", "过"), riichi=(True, False, False, False), remaining=35
+        )
+        r = read(b, "暗杠", [5, 6, 7, 13], "4p")
+        boxes = r.observation.layout.boxes
+        x, y, w, h = boxes[-1]
+        self.refuse(layout(r, boxes=boxes[:-1] + ((x - 25, y, w, h),)))
+        self.refuse(read(b, "暗杠", [5, 6, 7, 12], "4p"))
+        self.refuse(read(b, "暗杠", [5, 6, 7, 13], "4p", declinedKan=True))
+        for changes in (
+            dict(remaining=None),
+            dict(remaining=0),
+            dict(actions=("杠",)),
+            dict(actions=("碰", "杠", "过")),
+            dict(warnings=(Issue("river", 2),)),
+        ):
+            self.refuse(read(replace(b, **changes), "暗杠", [5, 6, 7, 13], "4p"))
+        changed = replace(b, hand="11123456m789p45s1m")
+        self.refuse(read(changed, "暗杠", [0, 1, 2, 13], "1m"))
+        won = replace(b, hand="11123456m789p22z1m")
+        self.refuse(read(won, "暗杠", [0, 1, 2, 13], "1m"))
+        self.refuse(read(won, "过", [], None, declinedKan=True))
+        self.assertEqual(
+            self.stable(read(changed, "过", [], None, declinedKan=True)).label, "过"
+        )
+
     def test_call_agrees_on_faces_even_when_engines_choose_other_copies(self):
         b = position("234557789m8p", ("吃", "过"), Discard(3, "6m"), ("2222z",))
         first = read(b, "吃", [4, 6], None, followTile="8p", strategy="JianYangAI")

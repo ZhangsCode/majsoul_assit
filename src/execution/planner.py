@@ -443,6 +443,10 @@ class Planner:
             b.honba,
         )
         same_hand = b.hand == old.hand and group_keys(old) == group_keys(b)
+        if old.riichi[0] and m.action in ("暗杠", "过") and same_winds:
+            # The declaration tile can be hidden during the animation. A missing
+            # flag must not turn a locked draw into a free choice of discard.
+            need(b.riichi[0] or result.reply.get("action") in ("自摸", "荣和"), "复核立直状态")
         if m.action in ROUND_END:
             need(
                 not same_hand

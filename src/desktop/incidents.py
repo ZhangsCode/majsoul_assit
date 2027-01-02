@@ -158,6 +158,7 @@ class Watchdog:
         self.pressed = False
         self.idle_since = None
         self.silent_since = None
+        self.returned_at = None
 
     def _at_table(self):
         self.wait_text = 0
@@ -207,21 +208,25 @@ class Watchdog:
         else:
             self._freeze_focus(now)
 
-    def focus_attempt(self, now, outcome):
+    def focus_attempt(self, now, outcome, caption_pressed=False):
         if not self.gap:
             return
         self.focus_count += 1
         note = outcome if isinstance(outcome, str) else "已请求切回"
         if note not in self.focus_notes and len(self.focus_notes) < 8:
             self.focus_notes.append(note)
-        self._freeze_focus(now)
+        self._freeze_focus(now, caption_pressed)
 
-    def _freeze_focus(self, now):
+    def _freeze_focus(self, now, caption_pressed=False):
         start, reason = self.gap
-        if self.focus_saved or self.last_frame is None or now - start < 10:
+        if (
+            self.focus_saved
+            or self.last_frame is None
+            or (not caption_pressed and now - start < 10)
+        ):
             return
         self.focus_saved = True
-        message = reason + "超过 10 秒，保留离开前画面"
+        message = reason + ("" if caption_pressed else "超过 10 秒") + "，保留离开前画面"
         if self.focus_notes:
             message += " · " + " / ".join(self.focus_notes)
         info = self.log("focus", message, now, now - start, self.engine)
@@ -229,6 +234,22 @@ class Watchdog:
         events = [*self.events, (now, dict(alert=message))]
         self.dispatch(self.clips.save, info, events, "中断期间未截图")
         self.dispatch(self.clips.clear)
+
+    def _review_return(self, now, known_page):
+        """A separate, bounded tail. Specific incidents own the same frames first."""
+        start = self.returned_at
+        if start is None:
+            return
+        if self.active or now - start > 6:
+            self.returned_at = None
+        elif known_page and now - start >= 4:
+            self.returned_at = None
+            message = "恢复前台后已读到" + known_page
+            if self.recent_press is not None:
+                message += " · 已记录点击"
+            info = self.log("resumed", message, now, now - start, self.engine)
+            info["since"] = start
+            self.dispatch(self.clips.save, info, list(self.events), "仅含恢复后的画面")
 
     def blank(self, now):
         """Keep the last good frames if the *same foreground* client goes dark."""
@@ -422,9 +443,12 @@ class Watchdog:
         if self.gap:
             start, reason = self.gap
             self._freeze_focus(now)
+            saved = self.focus_saved
             if self.focus_count:
                 reason += f" · 请求切回 {self.focus_count} 次 · " + " / ".join(self.focus_notes)
             self.reset("已恢复前台")
+            if saved:
+                self.returned_at = now
             if now - start >= 3:
                 self.log("gap", reason, now, now - start, engine)
         self.engine = engine
@@ -591,3 +615,6 @@ class Watchdog:
             ):
                 self.idle_since = now
         self._tick(now)
+        self._review_return(
+            now, "牌桌" if live and not obs.status else page if obs.settlement else None
+        )

@@ -7,6 +7,7 @@ from math import isfinite
 
 from core.contracts import Analysis, Board, Layout, unpack
 from core.validation import nine_terminals, normalize_reply, validate_observation
+from recognition.discards import separate_draw
 
 WINS = {"荣和", "自摸"}
 ROUND_END = WINS | {"流局"}
@@ -64,6 +65,25 @@ def complete(hand):
 def tenpai(hand, melds):
     fixed = list(map(base, hand + [x for m in melds for x in unpack(m)]))
     return any(fixed.count(t) < 4 and complete(hand + [t]) for t in FACES)
+
+
+def _locked_kan(b, lay, hand, action):
+    """Confirm a separated fourth draw. Never schedule a discard after declining."""
+    need(separate_draw(lay.boxes), "复核立直后摸牌位置")
+    need(not complete(hand), "复核自摸牌形")
+    fixed = [base(t) for m in b.melds for t in unpack(m)]
+
+    def waits(rest, exposed):
+        counts = Counter(exposed + list(map(base, rest)))
+        return {t for t in FACES if counts[t] < 4 and complete(rest + [t])}
+
+    before = waits(hand[:-1], fixed)
+    need(before, "复核立直听口")
+    if action == "暗杠":
+        drawn = base(hand[-1])
+        rest = [t for t in hand if base(t) != drawn]
+        need(not b.warnings and b.remaining is not None and b.remaining > 0, "复核暗杠与牌山")
+        need(before == waits(rest, fixed + [drawn] * 4), "复核杠后听口")
 
 
 def _check_menu(marks, center, low_edge, scale):
@@ -232,7 +252,9 @@ def advice(result, b: Board):
         need("杠" not in buttons or 4 in Counter(map(base, hand)).values(), "复核暗杠选项")
         need("立直" not in buttons or tenpai_after_discard(hand), "复核立直选项")
         need(action != "流局" or not tenpai_after_discard(hand), "已听牌，复核流局理由")
-    if action == "过" or action in ("吃", "碰", "杠"):
+    if b.riichi[0] and action in ("过", "暗杠"):
+        _locked_kan(b, result.observation.layout, hand, action)
+    elif action == "过" or action in ("吃", "碰", "杠"):
         need(b.last and buttons <= {"吃", "碰", "杠", "过"} and buttons - {"过"}, "来牌待确认")
         need(
             not any(

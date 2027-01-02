@@ -224,14 +224,33 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
     require(isinstance(action, str) and action in COUNTS)
     hand = unpack(board.hand)
     buttons = set(board.actions)
-    require(not board.riichi[0] or action in ("自摸", "荣和"))
+    locked_menu = board.riichi[0] and action in ("暗杠", "过")
+    require(not board.riichi[0] or locked_menu or action in ("自摸", "荣和"))
+    if locked_menu:
+        require(
+            board.size == 14
+            and len(hand) >= 4
+            and buttons == {"杠", "过"}
+            and not board.last
+            and len(board.concealed_kan) == len(board.melds)
+            and all(board.concealed_kan)
+            and all(
+                len(unpack(m)) == 4 and len({_base(t) for t in unpack(m)}) == 1
+                for m in board.melds
+            )
+            and sum(_base(t) == _base(hand[-1]) for t in hand) == 4
+            and board.remaining != 0
+            and len(unpack(board.dora)) < 5
+        )
+        if action == "过":
+            require(reply.get("declinedKan") is True and not reply.get("tile"))
     if buttons & {"自摸", "荣和"}:
         require(buttons & {"自摸", "荣和"} == {action})
     elif "流局" in buttons:
         require(nine_terminals(board) and action in ("流局", "打", "立直"))
         if action == "打":
             require(reply.get("declinedDraw") is True)
-    if action in ("自摸", "打", "暗杠", "加杠", "立直", "流局"):
+    if locked_menu or action in ("自摸", "打", "暗杠", "加杠", "立直", "流局"):
         require(board.size == 14 and not buttons.intersection({"吃", "碰", "荣和"}))
     else:
         require(board.size == 13)
@@ -265,6 +284,8 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
         require(indices == [len(hand) - 1])
     if action == "暗杠":
         require(len({_base(hand[i]) for i in indices}) == 1)
+        if locked_menu:
+            require(len(hand) - 1 in indices and reply["tile"] == hand[-1])
     if action == "加杠":
         require(
             any(
@@ -335,7 +356,9 @@ def normalize_reply(board: Board, reply: Reply) -> Reply:
     if result.get("declinedReach"):
         require(action == "打" and "立直" in buttons)
     if result.get("declinedKan"):
-        require(action in ("打", "立直") and "杠" in buttons)
+        require(
+            (action in ("打", "立直") or (locked_menu and action == "过")) and "杠" in buttons
+        )
     if result.get("declinedDraw"):
         require(action == "打" and nine_terminals(board))
         if "route" in reply:

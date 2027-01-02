@@ -86,10 +86,13 @@ class TestGameFocus(unittest.TestCase):
         recover = self.hidden_window()
         for _ in range(2):
             self.assertIn("不可见", recover(3))
+            self.assertFalse(recover.caption_pressed)
             self.api.SetCursorPos.assert_not_called()
             self.assertIn("已点雀魂标题栏", recover(3))
+            self.assertTrue(recover.caption_pressed)
             for _ in range(3):
                 recover(3)
+                self.assertFalse(recover.caption_pressed)
             self.press.assert_called_once_with(0)
             self.assertEqual(
                 self.api.SetCursorPos.call_args_list, [call((-960, -1021)), call((120, 100))]

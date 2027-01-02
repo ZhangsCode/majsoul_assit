@@ -181,10 +181,19 @@ class Recorder:
         self.stalls = Watchdog(ClipStore(home, masked), self._dispatch, self._incident)
         self.writer.start()
 
+    def mode(self, active):
+        """A hold does not change the switch. A real transition ends pending readbacks."""
+        if not self.enabled or self.automatic == active:
+            return
+        self.automatic = active
+        self.watch = self.last = self.last_frame = None
+        self._add("mode", automatic=active)
+
     def enable(self, on):
         with self.guard:
             self.stalls.reset("切换 Debug")
             self.enabled = on
+        self.automatic = None
         self.last_frame = self.last_fault = None
         self.watch = self.sample_stamp = None
         self.identity = None
