@@ -13,17 +13,26 @@ import cv2
 import numpy as np
 from PyQt5.QtWidgets import QApplication
 
-from core.contracts import Analysis, Board, Discard, Issue, Observation, Settlement
+from core.contracts import (
+    Analysis,
+    Board,
+    Discard,
+    Issue,
+    Observation,
+    Settlement,
+    RoundEvent,
+    RoundLog,
+)
 from core.pipeline import Pipeline
 from desktop.autoplay import Autoplay
 from desktop.debug import Recorder
-from desktop.incidents import lone_countdown
+from desktop.incidents import chi_followup, lone_countdown
 from desktop.session import Session
 from execution.planner import Planner
 from recognition.settlement import OFFLINE, RESUME
 from test_execution import SIZE, menu, read
 from test_session import StubController, StubPipeline, StubView
-from tools.debug_report import load, show_incidents
+from tools.debug_report import load, response_windows, show_incidents
 
 
 def data(path):
@@ -78,6 +87,90 @@ class TestIncidents(unittest.TestCase):
     def clip(self, n=0):
         row = self.rows()[n]
         return data(self.home / "incidents" / row["clip"])
+
+    def test_pon_after_chi_disappears_keeps_missed_clip_and_adds_evidence(self):
+        tile = Discard(3, "7s")
+        old = RoundEvent(37, "discard", 3, "7s")
+        call = RoundEvent(38, "call", 1, "777s", source=3, taken="7s")
+        b = scene(
+            hand="11223m2457p4456s",
+            last=tile,
+            actions=("吃", "过"),
+            rivers=("", "", "", "7s"),
+            history=RoundLog((old,), True),
+            call_groups=((), (), (), ()),
+        ).observation.board
+        offered = read(b, "过", [], None)
+        idle = replace(b, actions=(), last=None)
+        after = replace(
+            idle,
+            rivers=("",) * 4,
+            calls=("", "777s", "", ""),
+            call_groups=((), ("777s",), (), ()),
+            history=RoundLog((old, call), True),
+        )
+        for t in (0, 0.5, 1):
+            self.w.frame(t, self.pic, "jianyang")
+            self.w.observe(t + 0.12, t, offered, 10 if t == 0 else None)
+        self.feed(read(idle, "等待", [], None), 1.5, 1)
+        self.feed(read(after, "等待", [], None), 2.0, 1)
+        self.assertFalse(self.rows("priority"))
+        self.w.frame(4.65, self.pic, "jianyang")
+        self.assertIsNotNone(self.w.active)
+        self.w.observe(4.76, 4.65, read(after, "等待", [], None), None)
+        (alert,) = self.rows()
+        self.assertEqual(alert["type"], "missed")
+        (event,) = self.rows("priority")
+        self.assertEqual(event["incident"], alert["id"])
+        self.assertEqual(event["frame"], 10)
+        self.assertEqual(event["reason"], "随后下家碰了上家的七索")
+        self.assertEqual(self.clip()["info"]["followup"], event["reason"])
+        self.assertFalse(self.rows("click"))
+        with patch("builtins.print") as output:
+            show_incidents(load(self.home)[1], self.home)
+            self.assertIn(event["reason"], str(output.call_args_list))
+        rows = [
+            dict(kind="frame", id=10, automatic=True, engine="jianyang", verified=["吃", "过"]),
+            dict(kind="frame", id=11, automatic=True, engine="jianyang", state={"actions": []}),
+            event,
+        ]
+        self.assertEqual(list(response_windows(rows, "jianyang"))[0][0], "priority")
+        rows.append(dict(kind="click", frame=10))
+        self.assertEqual(list(response_windows(rows, "jianyang"))[0][0], "submitted")
+        for bad in (
+            replace(after, honba=1),
+            replace(after, warnings=(Issue("meld", 1),)),
+            replace(after, call_groups=b.call_groups),
+            replace(after, rivers=b.rivers),
+            replace(after, history=RoundLog((old, call), False)),
+        ):
+            self.assertFalse(chi_followup(b, bad))
+        for change in (
+            dict(seat=0),
+            dict(step=39),
+            dict(taken="6s"),
+            dict(source=2),
+            dict(tiles="567s"),
+        ):
+            bad_call = replace(call, **change)
+            self.assertFalse(
+                chi_followup(
+                    b,
+                    replace(
+                        after,
+                        history=RoundLog((old, bad_call), True),
+                        call_groups=((), (bad_call.tiles,), (), ()),
+                    ),
+                )
+            )
+        kan = replace(call, seat=2, tiles="7777s")
+        other = replace(
+            after,
+            history=RoundLog((old, kan), True),
+            call_groups=((), (), ("7777s",), ()),
+            calls=("", "", "7777s", ""),
+        )
+        self.assertEqual(chi_followup(b, other), "随后对家杠了上家的七索")
 
     def test_exact_rejected_image_is_extra_not_a_press_or_a_new_timeout(self):
         self.feed(scene(draw=True), 0, 4)

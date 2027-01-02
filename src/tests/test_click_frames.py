@@ -182,6 +182,57 @@ class TestClickFrames(unittest.TestCase):
             changed[v : v + dy, u : u + dx] = 255
             self.assertFalse(matches(before, changed, layout, step))
 
+    def test_normal_five_bamboo_requires_all_four_green_corners(self):
+        path = Path(__file__).resolve().parents[2] / "validation/details/ordinary-glint-5s.png"
+        strip = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)
+        call = position("11223m2457p4456s", ("吃", "过"), Discard(3, "7s"), dora="4s")
+        cases = [
+            read(position("11223m245p4456s1z1s", dora="4s"), "打", [13], "1s"),
+            read(call, "过", [], None),
+            read(position("112233m4579p456s8m", dora="4s"), "打", [6], "4p"),
+        ]
+        for pair, result, width in zip(np.vsplit(strip, 3), cases, (85, 86, 86)):
+            b, layout = result.observation.board, result.observation.layout
+            planner = Planner()
+            planner.observe(result, SIZE, 1)
+            step = planner.observe(result, SIZE, 1.35)
+            before = board(unpack(b.hand))[23:].copy()
+            after = before.copy()
+            i = unpack(b.hand).index("5s")
+            boxes = list(layout.boxes)
+            x, y, _, h = boxes[i]
+            boxes[i] = x, y, width, h
+            layout = replace(layout, boxes=tuple(boxes))
+            area = np.s_[y : y + h, x : x + width]
+            a, z = (im[:, :width] for im in np.hsplit(pair, 2))
+            before[area], after[area] = a, z
+            for hover in (False, True):
+                self.assertTrue(matches(before, after, layout, step, hover=hover))
+            for altered in (
+                replace(b, dora="3s"),
+                replace(b, warnings=(Issue("count"),)),
+                replace(b, hand=b.hand.replace("56s", "06s")),
+            ):
+                self.assertFalse(
+                    matches(
+                        before,
+                        after,
+                        layout,
+                        replace(step, move=replace(step.move, before=altered)),
+                    )
+                )
+            for change in (tile("0s"), tile("6s"), tile("5p")):
+                after[area] = cv2.resize(change[16:125, 3:77], (width, h))
+                self.assertFalse(matches(before, after, layout, step, hover=True))
+            red = z.copy()
+            blue, green, r = cv2.split(z.astype(np.int16))
+            ink = green - np.maximum(blue, r) > 26
+            red[ink] = red[ink][:, [0, 2, 1]]
+            after[area] = red
+            self.assertFalse(matches(before, after, layout, step))
+            after[area] = 255
+            self.assertFalse(matches(before, after, layout, step))
+
     def test_locked_kan_real_row_and_menu(self):
         path = Path(__file__).resolve().parents[2] / "validation/details/locked-kan-4p.png"
         frame = np.full((1009, 1920, 3), 70, np.uint8)

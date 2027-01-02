@@ -280,7 +280,9 @@ class Recorder:
         except Full:
             self.dropped += 1
 
-    def _incident(self, key, reason, stamp, duration, engine, *, comparison=None):
+    def _incident(
+        self, key, reason, stamp, duration, engine, *, comparison=None, incident=None, frame=None
+    ):
         fields = dict(
             type=key,
             reason=reason,
@@ -288,6 +290,9 @@ class Recorder:
             duration=round(duration, 3),
             stamp=round(stamp, 3),
         )
+        if key == "priority":
+            self._add("priority", incident=incident, frame=frame, **fields)
+            return
         if key == "rejected":
             images = (("comparison", comparison),) if comparison is not None else ()
             self._add("rejected", images, stamp=fields["stamp"], engine=engine, reason=reason)

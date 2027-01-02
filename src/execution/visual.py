@@ -199,6 +199,26 @@ def _shared_strokes(a, b, minimum=0.82):
     return float(np.sum(edges[0] * edges[1])) >= minimum
 
 
+def _normal_five_sou(before, current, box):
+    """Prove the four green bamboos and the central red one in both stationary faces."""
+    x, y, w, h = box
+    u, v = max(1, w // 10), max(1, h // 10)
+    a, b = [pic[y + v : y + h - v, x + u : x + w - u] for pic in (before, current)]
+    for face in (a, b):
+        blue, green, red = cv2.split(face.astype(np.int16))
+        bamboo = green - np.maximum(blue, red) > 26
+        center = red - np.maximum(blue, green) > 32
+        d = face.shape[1] // 3
+        if center[:, d:-d].mean() < 0.08 or bamboo[:, d:-d].mean() > 0.03:
+            return False
+        for edge in (slice(None, d), slice(-d, None)):
+            if center[:, edge].mean() > 0.01:
+                return False
+            if any(part.mean() < 0.12 for part in np.array_split(bamboo[:, edge], 2)):
+                return False
+    return _shared_strokes(a, b, 0.90) and _moving_light(before, current, box, 0)
+
+
 def _moving_light(before, current, box, slide, *, passing=False):
     """Confirm stationary artwork under moving light, optionally lifted in its own column."""
     x, y, w, h = box
@@ -393,6 +413,14 @@ def matches(reference, current, layout, step, *, hover=False, why=None, changed=
             unrelated = i < len(tiles) and i not in step.move.indices and not chosen
             if not chosen and _same_red_glint(
                 reference, current, b, red_five=unrelated and tiles[i][0] == "0"
+            ):
+                continue
+            if (
+                unrelated
+                and tiles[i] == "5s"
+                and "5s" in bonus
+                and not any(w.kind in ("count", "dora") for w in board.warnings)
+                and _normal_five_sou(reference, current, b)
             ):
                 continue
             if (

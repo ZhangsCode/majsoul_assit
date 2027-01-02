@@ -11,8 +11,9 @@ from tempfile import NamedTemporaryFile
 import cv2
 import numpy as np
 from core.contracts import SEATS, unpack
-from execution.guards import ROUND_END
+from execution.guards import ROUND_END, base
 from execution.visual import turn_timer
+from presentation.text import tile_name
 from recognition.choices import countdown
 from recognition.settlement import MATCH, OFFLINE, RESUME, waiting_for_players
 
@@ -23,6 +24,50 @@ INTERVAL = 0.30
 ENTRY = 3.0
 PAGE_LIMIT = 35.0
 SILENCE = 60.0
+
+
+def chi_followup(before, after):
+    """Name the next pon/kan only if both the journal and exposed tiles agree."""
+    if not (
+        before
+        and after
+        and not before.warnings
+        and not after.warnings
+        and set(before.actions) == {"吃", "过"}
+        and before.last
+        and before.last.seat == 3
+        and before.hand == after.hand
+        and before.history
+        and after.history
+        and before.history.ordered
+        and after.history.ordered
+        and len(before.call_groups) == len(after.call_groups) == 4
+    ):
+        return ""
+    for field in ("round", "seat", "hand_number", "honba"):
+        if getattr(before, field) is None or getattr(before, field) != getattr(after, field):
+            return ""
+    old, new = before.history.events, after.history.events
+    if not old or len(new) <= len(old) or new[: len(old)] != old:
+        return ""
+    tile = before.last.tile
+    call = new[len(old)]
+    if not (
+        (old[-1].kind, old[-1].seat, old[-1].tiles) == ("discard", 3, tile)
+        and call.kind == "call"
+        and call.seat in (1, 2)
+        and call.step == old[-1].step + 1
+        and call.source == 3
+        and call.taken == tile
+        and unpack(before.rivers[3]) == unpack(after.rivers[3]) + [tile]
+        and after.call_groups[call.seat] == before.call_groups[call.seat] + (call.tiles,)
+    ):
+        return ""
+    meld = unpack(call.tiles)
+    if len(meld) not in (3, 4) or tile not in meld or any(base(t) != base(tile) for t in meld):
+        return ""
+    verb = "碰" if len(meld) == 3 else "杠"
+    return f"随后{SEATS[call.seat]}{verb}了上家的{tile_name(tile)}"
 
 
 def lone_countdown(frame):
@@ -159,6 +204,7 @@ class Watchdog:
         self.turn = self.last_signal = self.page = self.progress = None
         self.last_control = self.engine = ""
         self.recent_press = None
+        self.chi = self.followup = None
         self.hand_key = self.finished_hand = None
         self.last_board = self.last_press = self.readback = None
         self.last_click = ""
@@ -289,6 +335,7 @@ class Watchdog:
         self.log("rejected", reason, now, 0, self.engine, comparison=comparison)
 
     def press(self, now, label, tile):
+        self.chi = self.followup = None
         self.pressed = True
         self.recent_press = now
         self.finished_hand = self.hand_key if label in ROUND_END else None
@@ -340,10 +387,28 @@ class Watchdog:
 
     def _signal(self, now):
         if self.turn is None:
+            self.chi = None
             self.turn = now
             self.pressed = False
             self.fired.discard("missed")
         self.last_signal = now
+
+    def _check_call(self, now, b):
+        """Preserve the original missed-input alert and add separately corroborated context."""
+        if not self.followup:
+            return
+        number, frame, before, prior = self.followup
+        if not self.active or self.active["number"] != number or self.pressed:
+            self.followup = None
+            return
+        note = chi_followup(before, b)
+        if not note or note != prior:
+            self.followup = number, frame, before, note
+            return
+        self.followup = None
+        self.active = dict(self.active, followup=note)
+        self._event(now, alert=note)
+        self.log("priority", note, now, 0, self.engine, incident=number, frame=frame)
 
     def _river(self, now, b, status):
         """Require two matching river observations. A timeout remains a hypothesis."""
@@ -449,7 +514,9 @@ class Watchdog:
             self.fired.discard("idle")
             self._trigger(now, "idle", "长时间未记录到点击或立直后摸切", self.silent_since)
         if self.active:
-            if self.idle_since is not None and now - self.idle_since >= 3:
+            # The exposed meld may settle just as the normal three-second tail ends.
+            tail = 4 if self.followup else 3
+            if self.idle_since is not None and now - self.idle_since >= tail:
                 self._save("已观察到后续画面")
             elif now >= self.deadline:
                 self._save("已到录制时限")
@@ -622,12 +689,20 @@ class Watchdog:
         )
         if prompt or draw:
             self._signal(now)
+            if set(verified) == {"吃", "过"} and b and b.last and b.last.seat == 3:
+                previous = self.chi[0] if self.chi and self.chi[1] == b else None
+                self.chi = frame_id or previous, b
+            else:
+                self.chi = None
         elif live and not obs.status and b.size == 13 and self.turn is not None:
             if not self.pressed and self.last_signal - self.turn >= 1.0:
                 self._trigger(now, "missed", "操作窗口消失，未记录到点击", self.turn)
+                if self.chi and self.active and self.active["type"] in ("missed", "turn"):
+                    self.followup = self.active["number"], *self.chi, ""
             self.turn = None
             self.fired.discard("turn")
             changed = True
+        self._check_call(now, b if live and not obs.status else None)
         if self.active and self.idle_since is None:
             if (changed and not (prompt or draw)) or self.active["type"] in (
                 "analysis",

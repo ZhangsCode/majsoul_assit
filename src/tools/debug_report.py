@@ -117,6 +117,11 @@ def rate(c, engine="mortal"):
 def response_windows(rows, engine="mortal"):
     """Group observations, never infer unobserved menus or game acceptance."""
     pending = []
+    priority = {
+        r["frame"]
+        for r in rows
+        if r["kind"] == "priority" and r.get("engine") == engine and r.get("frame") is not None
+    }
     submissions = {
         r.get("frame")
         for r in rows
@@ -127,6 +132,8 @@ def response_windows(rows, engine="mortal"):
         status = "closed" if ended else "open"
         if any(r["id"] in submissions for r in pending):
             status = "submitted"
+        elif ended and any(r["id"] in priority for r in pending):
+            status = "priority"
         return status, pending[0], pending[-1]
 
     for row in rows:
@@ -238,6 +245,7 @@ TIMELINE = ("incident", "gap", "page", "mode", "rejected")
 
 def show_incidents(rows, home=HOME):
     clips = [r for r in rows if r["kind"] in TIMELINE]
+    followups = {r["incident"]: r["reason"] for r in rows if r["kind"] == "priority"}
     if not clips:
         return
     print("\n异常回放、弹窗与结算（编号与 JSONL 一致，时间为本机时间）")
@@ -257,6 +265,8 @@ def show_incidents(rows, home=HOME):
         if row["kind"] == "page":
             continue
         print(f"{label} {row['reason']} · {row['duration']:.1f} 秒")
+        if row["id"] in followups:
+            print("    未见点击，" + followups[row["id"]])
         if row["kind"] == "gap":
             print("    无可用前台画面，未截图")
             continue
@@ -338,11 +348,13 @@ def _display(rows, home, engine):
     if windows:
         n = Counter(w[0] for w in windows)
         print(
-            f"已识别的操作窗口 {len(windows)}  有提交 {n['submitted']}  未见提交 {n['closed']}  记录中断或进行中 {n['open']}"
+            f"已识别的操作窗口 {len(windows)}  有提交 {n['submitted']}  他家碰杠 {n['priority']}  未见提交 {n['closed']}  记录中断或进行中 {n['open']}"
         )
         for status, first, last in windows:
             if status != "submitted":
                 reason = "未见提交" if status == "closed" else "待核"
+                if status == "priority":
+                    reason = "未见提交，随后他家碰杠"
                 print(
                     f"  {reason} #{first['id']}~#{last['id']} {'/'.join(first['verified'])} "
                     f"{last.get('reason', '')} {last.get('control', '')}"

@@ -92,7 +92,7 @@ const marker = ["capture","focus"].includes(info.type) ? Math.max(0,frames.filte
 const rail = $("events"), seek = $("seek");
 let i = marker, handle = 0;
 $("date").textContent = info.time.replace("T","  ") + "　#" + info.number;
-$("reason").textContent = info.reason;
+$("reason").textContent = [info.reason,info.followup].filter(Boolean).join(" · ");
 $("subtitle").textContent = [engines[info.engine] || info.engine, "触发前已等待 "+info.duration.toFixed(1)+" 秒",
   frames.length+" 帧",end || "触发时快照，稍后重新打开查看后续"].join("　·　");
 seek.max = frames.length - 1;
