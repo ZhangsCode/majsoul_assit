@@ -47,6 +47,8 @@ class Session(QObject):
             player.changed.connect(self._mode)
             if hasattr(player, "pressed"):
                 player.pressed.connect(self._pressed)
+            if hasattr(player, "rejected"):
+                player.rejected.connect(self._rejected)
         self.locate = locate
         self.refocus = refocus
         self.focus_at = None
@@ -108,6 +110,21 @@ class Session(QObject):
 
     def _pressed(self, label, tile):
         self._trace("press", self.clock(), label, tile)
+
+    def _rejected(self, rect, image, reason):
+        """The pointer already sampled this frame. Never sample a second time here."""
+        if not self.watching or self.offline or self.covered or rect != self.target:
+            return
+        try:
+            if self.locate() != rect:
+                return
+            if image is not None and (
+                image.shape[:2] != rect[-2:][::-1] or not np.any(image[::45, ::45] > 55)
+            ):
+                image = None
+            self._trace("rejected", self.clock(), image, reason)
+        except Exception:
+            self.debug.errors += 1
 
     def _capture_trace(self, stamp, image):
         if self.watching:

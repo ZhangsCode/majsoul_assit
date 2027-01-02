@@ -233,7 +233,7 @@ def image_status(row, home):
     return name if path.is_file() and not path.is_symlink() else "图片已轮换或移走"
 
 
-TIMELINE = ("incident", "gap", "page", "mode")
+TIMELINE = ("incident", "gap", "page", "mode", "rejected")
 
 
 def show_incidents(rows, home=HOME):
@@ -246,6 +246,9 @@ def show_incidents(rows, home=HOME):
         print("页面点击", "、".join(f"{name} {n} 次" for name, n in pages.items()))
     for row in clips:
         label = f"  #{row['id']} {row['time'][11:19]}"
+        if row["kind"] == "rejected":
+            print(label, "取消 ·", row["reason"])
+            continue
         if row["kind"] == "mode":
             print(label, "自动打牌已开启" if row["automatic"] else "仅提示，自动打牌已关闭")
             continue
@@ -547,7 +550,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", help="指定 run-年月日-时分秒微秒，默认最近一次")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--clips", action="store_true", help="仅列出异常回放、读屏中断及页面点击")
+    mode.add_argument(
+        "--clips", action="store_true", help="列出回放、中断、自动开关、取消原因及页面点击"
+    )
     mode.add_argument("--case", type=int, help="复查记录编号，按原来选择的内置本地引擎重算")
     mode.add_argument(
         "--compare", action="store_true", help="按原引擎批量重算，跳过云端及自定义引擎"

@@ -24,6 +24,7 @@ class Autoplay(QObject):
     changed = pyqtSignal(bool, str)
     clicked = pyqtSignal(str, object)
     pressed = pyqtSignal(str, str)
+    rejected = pyqtSignal(object, object, str)
 
     def __init__(
         self, pointer: Pointer, *, locate=foreground, grab=capture, clock=time.monotonic
@@ -116,14 +117,39 @@ class Autoplay(QObject):
             except Exception:
                 self.hold("等待鼠标状态恢复")
 
-    def _check(self, rect, stamp):
-        return (
-            self.active
-            and rect is not None
-            and self.bound == rect == self.locate()
-            and not self.pointer.interrupted()
-            and 0 <= self.clock() - stamp <= PRESS_AGE
-        )
+    def _blocked(self, rect, stamp):
+        if not self.active or rect is None or self.bound != rect or self.locate() != rect:
+            return "等待雀魂前台"
+        if self.pointer.interrupted():
+            return "等待鼠标松开"
+        if not 0 <= self.clock() - stamp <= PRESS_AGE:
+            return "画面过期，等待重读"
+        return ""
+
+    def _reject(self, rect, stamp, step, commit, reason, image=None):
+        stage = "按下前" if commit else "移动前"
+        age = round(1000 * (self.clock() - stamp))
+        self.rejected.emit(rect, image, f"{step.label} · {stage} · {reason} · {age} ms")
+
+    def _recheck(self, rect, stamp, frame, layout, step, *, commit=False):
+        """Only a failed comparison shares its already acquired frame with diagnostics."""
+        fresh = self.grab(rect)
+        why = []
+        hover = commit and (not step.confirm or step.retry)
+        if not matches(frame, fresh, layout, step, hover=hover, why=why):
+            reason = why[0] if why else "牌面有变化"
+        elif commit and step.confirm and step.retry and turn_timer(fresh) is None:
+            reason = "加时倒计时已消失"
+        else:
+            reason = self._blocked(rect, stamp)
+            if not reason:
+                return True
+        self._reject(rect, stamp, step, commit, reason, fresh)
+        if commit and why:
+            self._miss(step, reason)
+        else:
+            self.hold(reason)
+        return False
 
     def _miss(self, step, reason):
         # If hovering consistently changes this particular hand, avoid a
@@ -141,8 +167,9 @@ class Autoplay(QObject):
             self.review(self.locate())
             if self.bound != rect:
                 return result
-            if not self._check(rect, stamp):
-                self.hold("等待新画面和可用鼠标")
+            blocked = self._blocked(rect, stamp)
+            if blocked:
+                self.hold(blocked)
                 return result
             if result.observation.modal:
                 self.hold("等待弹窗关闭", context_lost=True)
@@ -168,10 +195,7 @@ class Autoplay(QObject):
                     self.changed.emit(True, self.planner.note)
                     return result
             layout = result.observation.layout
-            if not matches(frame, self.grab(rect), layout, step) or not self._check(
-                rect, stamp
-            ):
-                self.hold("牌面有变化，重新核对")
+            if not self._recheck(rect, stamp, frame, layout, step):
                 return result
             if step.confirm and not clear(rect):
                 self.hold("鼠标已移动，复核当前选择")
@@ -195,8 +219,10 @@ class Autoplay(QObject):
         rect, stamp, frame, layout, display, step = self.request
         sending = False
         try:
-            if not self._check(rect, stamp):
-                self.hold("等待新画面和可用鼠标")
+            blocked = self._blocked(rect, stamp)
+            if blocked:
+                self._reject(rect, stamp, step, True, blocked)
+                self.hold(blocked)
                 return
             arrived = getattr(self.pointer, "arrived", None)
             if arrived and not arrived(rect, step.point):
@@ -209,13 +235,7 @@ class Autoplay(QObject):
                 self._miss(step, "鼠标未到达目标，重新定位")
                 return
             self.request = None
-            fresh = self.grab(rect)
-            if not (
-                matches(frame, fresh, layout, step, hover=not step.confirm or step.retry)
-                and (not step.confirm or not step.retry or turn_timer(fresh) is not None)
-                and self._check(rect, stamp)
-            ):
-                self._miss(step, "落点有变化，重新核对")
+            if not self._recheck(rect, stamp, frame, layout, step, commit=True):
                 return
             sending = True
             click = self.pointer.click

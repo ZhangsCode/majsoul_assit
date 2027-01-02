@@ -97,23 +97,25 @@ $("subtitle").textContent = [engines[info.engine] || info.engine, "触发前已�
   frames.length+" 帧",end || "触发时快照，稍后重新打开查看后续"].join("　·　");
 seek.max = frames.length - 1;
 $("pin").style.left = (100 * marker / Math.max(1,frames.length-1)) + "%";
-let hits = 0, prior = "";
+let hits = 0, rejected = 0, prior = "";
 const items = [];
 for (const [stamp,e] of events) {
-  const label = e.press ? "点击"+e.press+" "+e.tile : e.alert || e.control ||
+  const label = e.rejected ? "取消 · "+e.rejected : e.press ? "点击"+e.press+" "+e.tile : e.alert || e.control ||
     [e.status,(e.buttons||[]).join("、"),e.action && "建议"+e.action,e.tile,e.message!==e.status && e.message].filter(Boolean).join(" ");
   if (e.press) hits++;
-  if (!e.alert && !e.press && label === prior) continue;
+  if (e.rejected) rejected++;
+  if (!e.alert && !e.press && !e.rejected && label === prior) continue;
   prior = label;
   const el = document.createElement("button"), time = document.createElement("time");
   time.textContent = secs(stamp);
   el.append(time, document.createTextNode(label));
-  el.className = e.alert ? "alert" : e.press ? "hit" : "";
-  el.onclick = () => jump(e.alert && stamp===0 ? marker : at(stamp));
+  el.className = e.alert || e.rejected ? "alert" : e.press ? "hit" : "";
+  const check = e.rejected ? frames.findIndex(f => f[0]===stamp && f[1]==="复核") : -1;
+  el.onclick = () => jump(check >= 0 ? check : e.alert && stamp===0 ? marker : at(stamp));
   items.push({el,stamp});
   rail.append(el);
 }
-$("count").textContent = "已记录 "+hits+" 次点击";
+$("count").textContent = "点击 "+hits+" 次" + (rejected ? " · 取消 "+rejected+" 次" : "");
 function render(n) {
   i = Math.max(0,Math.min(n,frames.length-1));
   const [t,timer,data] = frames[i];
@@ -123,7 +125,7 @@ function render(n) {
   $("time").textContent = secs(t);
   $("idx").textContent = (i+1)+" / "+frames.length;
   seek.value = i;
-  let last, e = {}, control = "", click = "";
+  let last, e = {}, control = "", click = "", rejection = "";
   const until = i === frames.length-1 ? Infinity : i === marker ? Math.max(0,t) : t;
   for (const [ms,row] of events) {
     if (ms > until) break;
@@ -132,6 +134,7 @@ function render(n) {
       if (row.controller) control = row.controller;
     }
     if (row.control) control = row.control;
+    if (row.rejected) rejection = row.rejected + (frames.some(f => f[0]===ms && f[1]==="复核") ? "" : "（仅有邻近帧）");
     if (row.press) click = row.press+" "+row.tile+"  "+secs(ms);
   }
   for (const item of items) {
@@ -151,7 +154,8 @@ function render(n) {
     ["耗时",elapsed],
     ["控制",control],["建议",[e.action,e.tile,e.strategy].filter(Boolean).join(" ") || e.message],
     ["上次点击",click],["手牌",e.hand],["自家牌河",[e.river,e.riichi && "已立直"].filter(Boolean).join(" · ")],
-    ["余牌",e.remaining],["计时区",timer === "倒计时" ? timer : timer ? "加时" : "未检出"],
+    ["余牌",e.remaining],["计时区",timer === "复核" ? "取消时复核画面" : timer === "倒计时" ? timer : timer ? "加时" : "未检出"],
+    ...(rejection ? [["最近取消",rejection]] : []),
     ["来牌与组合",[e.incoming,...(e.choices || [])].filter(Boolean).join(" / ")],
     ["待核区域",warnings(e)],["决策说明",e.detail]
   ];

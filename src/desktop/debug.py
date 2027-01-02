@@ -267,6 +267,9 @@ class Recorder:
             duration=round(duration, 3),
             stamp=round(stamp, 3),
         )
+        if key == "rejected":
+            self._add("rejected", stamp=fields["stamp"], engine=engine, reason=reason)
+            return
         if key == "gap":
             self._add("gap", **fields)
             return

@@ -76,7 +76,17 @@ class ClipStore:
             self.size -= len(self.frames.popleft()[1])
         # Thin the timeline rather than losing the lead-in to a long stall.
         if len(self.frames) == self.frames.maxlen or self.size + len(data) > 32 * 1024**2:
-            self.frames = deque(list(self.frames)[::2], maxlen=self.frames.maxlen)
+            # Preserve up to eight exact recheck frames while thinning ordinary
+            # samples. Keep the previous space bound even if every frame failed.
+            keep = set(range(0, len(self.frames), 2))
+            pinned = [i for i, (_, _, kind) in enumerate(self.frames) if kind == "复核"][-8:]
+            for i in pinned:
+                if i not in keep and (ordinary := keep.difference(pinned)):
+                    keep.remove(min(ordinary, key=lambda j: (abs(j - i), -j)))
+                    keep.add(i)
+            self.frames = deque(
+                (self.frames[i] for i in sorted(keep)), maxlen=self.frames.maxlen
+            )
             self.size = sum(len(frame) for _, frame, _ in self.frames)
         self.frames.append((now, data, timer))
         self.size += len(data)
@@ -267,6 +277,15 @@ class Watchdog:
         # No state, suggested target or turn signal from an expired result.
         # Preserve the gap since the last usable analysis for the watchdog.
         self._event(now, status=reason, delay=round(1000 * (now - stamp)), timings=timings)
+
+    def rejected(self, now, image, reason):
+        """Attach the exact failed recheck to the buffer without resetting any timer."""
+        if self.gap or self.last_frame is None or now < self.last_frame:
+            return
+        self._event(now, rejected=reason)
+        if image is not None:
+            self.dispatch(self.clips.push, now, image, self._since(now), "复核")
+        self.log("rejected", reason, now, 0, self.engine)
 
     def press(self, now, label, tile):
         self.pressed = True

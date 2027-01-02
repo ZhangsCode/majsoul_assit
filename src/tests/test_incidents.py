@@ -79,6 +79,84 @@ class TestIncidents(unittest.TestCase):
         row = self.rows()[n]
         return data(self.home / "incidents" / row["clip"])
 
+    def test_exact_rejected_image_is_extra_not_a_press_or_a_new_timeout(self):
+        self.feed(scene(draw=True), 0, 4)
+        sample = np.full_like(self.pic, 105)
+        self.w.rejected(1.625, sample, "舍牌 · 按下前 · 第 4 张手牌有变化 · 413 ms")
+        self.assertEqual(self.w.last_frame, 1.5)
+        self.assertIsNone(self.w.recent_press)
+        self.assertIsNone(self.w.active)
+        self.assertFalse(self.rows())
+        self.feed(scene(draw=True), 2, 3)
+        self.assertEqual(self.rows()[0]["type"], "turn")
+        self.assertEqual(self.rows()[0]["duration"], 2.5)
+        self.w.reset("结束")
+        clip = self.clip()
+        ((t, reason),) = [(ms, e["rejected"]) for ms, e in clip["events"] if "rejected" in e]
+        self.assertEqual(t, -995)  # First identified draw at 0.12, trigger at 2.62.
+        self.assertEqual(self.rows("rejected")[0]["reason"], reason)
+        self.assertFalse(any("press" in e for _, e in clip["events"]))
+        ((ms, _, encoded),) = [f for f in clip["frames"] if f[1] == "复核"]
+        self.assertEqual(t, ms)
+        frame = cv2.imdecode(np.frombuffer(base64.b64decode(encoded), np.uint8), 1)
+        self.assertLess(frame[112, 25].max(), 10)
+        self.assertAlmostEqual(int(frame[190, 300, 0]), 105, delta=2)
+        self.assertTrue((sample == 105).all())
+
+    def test_rejection_cannot_capture_outside_active_visible_game(self):
+        rect = (3, 2, 30, 640, 360)
+        front = rect
+        player = StubController()
+        session = Session(
+            StubPipeline(),
+            StubView(),
+            player=player,
+            debug=self.rec,
+            locate=lambda: front,
+            clock=lambda: 1.6,
+            grab=lambda rect: self.fail("unexpected grab"),
+        )
+        try:
+            session.review()
+            self.feed(scene(), 0, 3)
+            session._rejected(rect, self.pic, "仅提示")
+            session.set_automatic(True)
+            session._rejected(rect, self.pic, "可见")
+            session._rejected(rect, self.pic[:240], "尺寸变化")
+            session._rejected(rect, None, "无画面")
+            session._rejected(rect, np.zeros_like(self.pic), "空白")
+            session.covered = True
+            session._rejected(rect, self.pic, "遮挡")
+            session.covered = False
+            session.offline = True
+            session._rejected(rect, self.pic, "下线")
+            session.offline = False
+            front = None
+            session._rejected(rect, self.pic, "失焦")
+            front = rect
+            self.w.unavailable(1.55, "窗口切换")
+            session._rejected(rect, self.pic, "采样间断")
+            self.assertEqual(
+                [r["reason"] for r in self.rows("rejected")],
+                ["可见", "尺寸变化", "无画面", "空白"],
+            )
+            self.assertEqual(sum(f[2] == "复核" for f in self.w.clips.frames), 1)
+            self.assertEqual(self.rec.errors, 0)
+        finally:
+            session.debug = None
+            session.close()
+
+    def test_thinning_retains_recent_rejection_and_bounded_size(self):
+        store = self.w.clips
+        store.mask = lambda im: im
+        for i in range(145):
+            store.push(i, self.pic[:80, :80], 0, "复核" if i in (25, 75, 119, 143) else None)
+        self.assertEqual(len(store.frames), 73)
+        self.assertEqual(
+            [t for t, _, marker in store.frames if marker == "复核"], [25, 75, 119, 143]
+        )
+        self.assertEqual(sum(len(buf) for _, buf, _ in store.frames), store.size)
+
     def test_unknown_static_reward_then_recovery_and_early_snapshot(self):
         self.feed(scene(), 0, 10)
         unknown = Analysis(Observation(status="等待清晰牌桌"), dict(ok=False))

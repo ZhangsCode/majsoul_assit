@@ -320,8 +320,13 @@ def _wait_preview(old, new, step, low, scale):
     return np.mean(after[delta] < 72) > 0.42
 
 
-def matches(reference, current, layout, step, *, hover=False):
+def matches(reference, current, layout, step, *, hover=False, why=None):
     """No screen coordinates or image data are retained after the dispatch."""
+    def reject(reason):
+        if why is not None:
+            why.append(reason)
+        return False
+
     if (
         current is None
         or reference is None
@@ -329,13 +334,13 @@ def matches(reference, current, layout, step, *, hover=False):
         or len(reference.shape) != 3
         or reference.shape[2] != 3
     ):
-        return False
+        return reject("没有同尺寸复核画面")
     h, w = current.shape[:2]
     layer, blocked = read_layer(current)
     if step.kind == "settlement":
-        return not blocked and step.matches(layer, h)
+        return (not blocked and step.matches(layer, h)) or reject("页面或弹窗已变化")
     if blocked or layer:
-        return False
+        return reject("弹窗遮挡牌桌")
     s = min(h, w * 9 / 16)
     old = cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
     new = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
@@ -348,7 +353,7 @@ def matches(reference, current, layout, step, *, hover=False):
         round(0.117 * s),
     )
     if not _piece(old, new, center, limit=0.78):
-        return False
+        return reject("中央计分盘有变化")
     tiles = unpack(step.move.before.hand) if step.kind == "hand" else []
     bonus = bonus_faces(unpack(step.move.before.dora)) if tiles else set()
     for i, b in enumerate(layout.boxes):
@@ -371,7 +376,7 @@ def matches(reference, current, layout, step, *, hover=False):
                 )
             ):
                 continue
-            return False
+            return reject(f"第 {i+1} 张手牌有变化")
     if step.kind == "hand":
         # A menu can appear between recognition and dispatch. Exclude the
         # strip directly above the tiles where our training arrows are drawn.
@@ -379,20 +384,20 @@ def matches(reference, current, layout, step, *, hover=False):
         b = slice(round(0.5 * w - 0.365 * s), round(0.5 * w + 0.416 * s))
         diff = cv2.absdiff(old[a, b], new[a, b])
         if not diff.size:
-            return False
+            return reject("未找到操作区")
         if np.mean(diff > 42) > 0.039 and not (hover and _wait_preview(old, new, step, low, s)):
-            return False
+            return reject("手牌上方操作区有变化")
     elif step.kind == "button":
         if not _piece(
             old, new, step.box, round(0.01 * s) if hover else 0, limit=0.76 if hover else 0.88
         ):
-            return False
+            return reject("目标按钮有变化")
         for k, (x, y, t) in layout.marks.items():
             if k == step.label:
                 continue
             d = round(0.38 * t)
             if not _piece(old, new, (x - d, y - d, 2 * d, 2 * d), limit=0.77):
-                return False
+                return reject(f"其他按钮「{k}」有变化")
         # A new action can appear above the old ones during a staggered
         # animation. Do not execute the previous plan before reading it.
         if "过" in layout.marks:
@@ -410,7 +415,7 @@ def matches(reference, current, layout, step, *, hover=False):
                     new[cy - dy : cy + dy, cx - dx : cx + dx],
                 )
                 if not diff.size or np.mean(diff > 42) > 0.075:
-                    return False
+                    return reject("上排按钮区有变化")
     elif step.kind == "choice":
         if not all(
             _piece(
@@ -419,7 +424,7 @@ def matches(reference, current, layout, step, *, hover=False):
             for group in layout.choices
             for b in group.boxes
         ):
-            return False
+            return reject("鸣牌组合有变化")
     else:
-        return False
+        return reject("未知操作类型")
     return True

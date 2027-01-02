@@ -208,6 +208,50 @@ class TestAutoplay(TestCase):
         self.one()
         self.assertTrue(self.player.busy)
 
+    def test_rejected_recheck_carries_only_the_actual_failed_image_and_reason(self):
+        rejects = []
+        self.player.rejected.connect(lambda *args: rejects.append(args))
+        self.begin()
+        self.player.timer.stop()
+        self.live = self.pic.copy()
+        self.live[695:815, 780:1140] = 235
+        self.player._commit()
+        self.assertEqual(len(rejects), 1)
+        rect, frame, reason = rejects[0]
+        self.assertEqual(rect, self.rect)
+        self.assertIs(frame, self.live)
+        self.assertIn("舍牌 · 按下前 · 手牌上方操作区有变化", reason)
+        self.assertFalse(self.pad.events)
+        self.player.stop()
+        self.live = self.pic
+        self.player.arm()
+        self.one()
+        self.live = self.pic.copy()
+        self.live[860:1000, 540:620] = 72
+        self.one()
+        self.assertIsNone(self.mouse.target)
+        self.assertEqual(len(rejects), 2)
+        self.assertIn("移动前 · 第 4 张手牌", rejects[-1][-1])
+        self.assertIs(rejects[-1][1], self.live)
+
+    def test_late_comparison_is_not_a_visual_change_or_a_hover_failure(self):
+        rejects = []
+        self.player.rejected.connect(lambda *args: rejects.append(args))
+        self.begin()
+        self.player.timer.stop()
+
+        def slow_grab(_):
+            self.now += PRESS_AGE
+            return self.pic
+
+        self.player.grab = slow_grab
+        self.player._commit()
+        self.assertEqual(len(rejects), 1)
+        self.assertIn("按下前 · 画面过期", rejects[0][2])
+        self.assertIn("805 ms", rejects[0][2])
+        self.assertIsNone(self.player.blocked)
+        self.assertFalse(self.pad.events)
+
     def test_no_aim_when_image_changed(self):
         self.player.arm()
         self.one()
