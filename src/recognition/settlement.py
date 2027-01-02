@@ -11,6 +11,8 @@ CONFIRM = "结算确认"
 REWARD = "获得奖励"
 AGAIN = "再来一场"
 MATCH = "确认再来一场"
+OFFLINE = "长时间未操作 · 下线确认"
+RETURN_TO_TABLE = "已下线 · 请手动回桌"
 
 
 @lru_cache(maxsize=1)
@@ -76,6 +78,15 @@ class _Page:
             )
             if score < 0.80 or (ink[v : v + h, u : u + w] >= 6).mean() < 0.10:
                 return None
+        if name.startswith("idle_"):
+            # A perfect match on four characters can hide a missing fifth.
+            # Confirm the ink on each glyph before authorizing this dialog.
+            count = 5 if name == "idle_reason" else 4
+            for face, expected in zip(
+                np.array_split(patch, count, axis=1), np.array_split(template, count, axis=1)
+            ):
+                if cv2.matchTemplate(face, expected, cv2.TM_CCOEFF_NORMED)[0, 0] < 0.53:
+                    return None
         return left + u + w // 2, top + v + h // 2
 
     def button(self, point, *, blue=False, wide=False):
@@ -125,6 +136,52 @@ class _Page:
         below = gray[-edge:].mean(axis=0)
         tiles = (face > 59) & (rim > 46) & (rim < 60) & (face > rim + 6) & (below < 40)
         return bool(tiles.mean() > 0.55 and bright[:, tiles].sum() >= 0.55 * bright.sum())
+
+    def _dialog(self):
+        """The single-button dialog leaves even the underlying gold OK fully lit."""
+        panel, _, _ = self.region(960, 505, 333, 122)
+        b, g, r = panel[::5, ::5].astype(np.int16).transpose(2, 0, 1)
+        if not b.size:
+            return None, False
+        dark = ((b < 93) & (g < 69) & (r < 65) & (b - r > 19)).mean()
+        if dark < 0.48:
+            return None, False
+        button, _, _ = self.region(960, 651, 127, 24)
+        b, g, r = button[::2, ::2].astype(np.int16).transpose(2, 0, 1)
+        gold = ((r > 170) & (r - g > 8) & (g - b > 65)).mean() > 0.59
+        if dark < 0.76:
+            # An obstruction (including old replay masks) may hide half the
+            # panel. Less evidence can veto a background click, never allow one.
+            return None, bool(gold)
+        # The large rematch dialog is dark too, but has its two buttons lower down.
+        # A damaged or covered single OK still blocks the page underneath.
+        reason = self.locate("idle_reason", 859, 455, radius=22, minimum=0.78)
+        if not gold:
+            return None, bool(reason)
+        ok = self.locate("ok", 971, 651, radius=24)
+        if not reason or not self.button(ok, wide=True):
+            return None, True
+        # Require both clauses, including the forced-offline wording, on one
+        # baseline. An unrelated confirmation, even with identical art, is inert.
+        scales = [self.scale]
+        if 0.90 < self.w / 1920 / self.scale < 0.985:
+            scales.append(self.w / 1920)
+        for key, x in (("idle_start", 707), ("idle_system", 1043), ("idle_end", 1180)):
+            p = self.locate(key, x, 455, radius=24, minimum=0.78)
+            if not p or abs(p[1] - reason[1]) > 4 * self.scale + 1:
+                return None, True
+            scales = [s for s in scales if abs(p[0] - reason[0] - (x - 859) * s) < 6 * s + 2]
+        if abs(ok[1] - reason[1] - 196 * self.scale) > 10 * self.scale or not any(
+            abs(ok[0] - reason[0] - 112 * s) < 8 * s + 2 for s in scales
+        ):
+            return None, True
+        return Settlement(OFFLINE, ok), False
+
+    def layer(self):
+        item, blocked = self._dialog()
+        if item or blocked:
+            return item, blocked
+        return self.read(), False
 
     def read(self):
         # The two headings overlap in screen space. Always inspect the upper layer first.
@@ -180,20 +237,28 @@ class _Page:
         return Settlement(CONFIRM, ok, sample.tobytes())
 
 
-def read_settlement(frame):
+def read_layer(frame):
+    """Return a single actionable top layer, or veto all input on an unknown modal."""
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3 or frame.dtype != np.uint8:
-        return None
+        return None, False
     h, w = frame.shape[:2]
     if h < 330 or w < 640 or not 1.4 <= w / h <= 2.5:
-        return None
+        return None, False
     # Offline screenshots can include the flat Windows title bar. Live capture never does.
     offset = round(w * 23 / 1920)
     if abs(h - w * 1032 / 1920) <= 2:
         strip = frame[: offset - 1, w // 4 : 3 * w // 4 : 6]
         if strip.size and strip.std() < 2 and 95 < strip.mean() < 235:
-            item = _Page(frame[offset:]).read()
+            item, blocked = _Page(frame[offset:]).layer()
+            if blocked:
+                return None, True
             if item:
-                return Settlement(
-                    item.action, (item.point[0], item.point[1] + offset), item.page
+                return (
+                    Settlement(item.action, (item.point[0], item.point[1] + offset), item.page),
+                    False,
                 )
-    return _Page(frame).read()
+    return _Page(frame).layer()
+
+
+def read_settlement(frame):
+    return read_layer(frame)[0]

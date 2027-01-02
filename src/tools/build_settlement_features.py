@@ -27,6 +27,17 @@ def features():
         image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
         assert image.shape == (1032, 1920)
         result[key] = image[y:bottom, x:right]
+    # Anonymous dialog only. Origin (595, 300) in the 1920 x 1009 client.
+    path = PAGES.parent / "details" / "offline.png"
+    dialog = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert dialog.shape == (399, 725)
+    for key, left, right in (
+        ("idle_start", 640, 775),
+        ("idle_reason", 775, 944),
+        ("idle_system", 975, 1112),
+        ("idle_end", 1112, 1248),
+    ):
+        result[key] = dialog[134:176, left - 595 : right - 595]
     return result
 
 

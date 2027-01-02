@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from statistics import median
 
 from core.contracts import Analysis, Board, Box, Settlement, unpack
-from recognition.settlement import AGAIN, MATCH
+from recognition.settlement import AGAIN, MATCH, OFFLINE
 
 from .guards import (
     CALLS,
@@ -551,7 +551,10 @@ class Planner:
         previous = self.page_candidate
         self.pending = self.last_sent = self.last_discard = None
         self.cancel_offer("复核" + target.action)
-        if self.last_page:
+        if self.last_page and self.last_page.action == OFFLINE:
+            self.note = "已确认下线，等待手动回桌"
+            return None
+        if self.last_page and target.action != OFFLINE:
             if self.last_page.action == MATCH:
                 self.note = "等待新对局"
                 return None

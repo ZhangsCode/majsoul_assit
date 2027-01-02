@@ -12,6 +12,8 @@
 
 > **默认仅提示。按 F8 开启自动打牌，再按 F8 关闭。** 开启后会移动真实鼠标，并在失焦约 3 秒后自动切回雀魂。需要用其他窗口时，先按 F8 关闭。当前主要适配 Windows 上 Steam 版中文四人桌。画面识别和自动操作可能违反平台规则，请仅在允许的环境中使用。
 
+**v0.9.11** 优先识别[长时间未操作的下线弹窗](validation/details/offline.png)，即使背后的终局按钮仍然亮着也不会误点。失焦和窗口遮挡会留下中断前的有效画面。还修复了[下家横放六筒立直](validation/details/right-reach-6p.png)时，亮框照到前一张牌导致响应迟缓的问题。
+
 **v0.9.10** 修复 JianYangAI 在部分复杂牌形上反复超时、来不及舍牌的问题。相同花色的拆牌结果可以复用。拆牌持续太久会用当前牌面向本地规则重新求解，自动打牌仍需复核新画面。[异常回放](使用说明.md#异常回放)增加识别和决策分项耗时，加时用完后仍能记录[白色倒计时](validation/details/countdown-solo.png)。
 
 **v0.9.9** 局末卡住时，回放会标明页面有没有识别成功、助手有没有点过该按钮。自摸后还留在桌面的和牌不再单独触发出牌等待。结算时能识别[确认按钮左边较矮的暗色副露](validation/details/end-meld.png)。
@@ -91,7 +93,7 @@
 | Node.js | 22 及以上。用于规则、Kobalab 牌效和建议复核。JianYangAI 在本地 Python 子进程中推理 |
 | 文字识别 | 建议安装 Windows 中文 OCR 和微软雅黑。中文 OCR 不可用时会尝试字形与模板匹配 |
 
-从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.10 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.10-windows.zip` 核对校验文件中的摘要。
+从 [Releases](https://github.com/ZhangsCode/majsoul_assit/releases/latest) 下载以 `-windows.zip` 结尾的发行包和同名的 `.sha256` 校验文件。发行包包含源码、启动脚本和离线验证集，Python、Node.js 和 Python 依赖需另行安装。以 v0.9.11 为例，解压前可用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\majsoul_assit-v0.9.11-windows.zip` 核对校验文件中的摘要。
 
 完整解压后，在包含 `README.md` 的项目根目录打开 PowerShell。若选择用 Git 获取源码，先运行以下两行。
 
@@ -279,6 +281,8 @@ node --version
 ![结算、获得奖励、再来一场和续局确认的四种落点](docs/settlement.png)
 
 排名、段位和羁绊页共用右下角的黄色「确认」。出现「获得奖励」时点标题中间。看到蓝色「再来一场」和黄色「确认」并排时，优先点蓝色按钮。弹出「再来一场」匹配询问后，点左侧「确认」，沿用原场次进入匹配。助手不会自行选择房间或购买物品。
+
+**下线后需要手动回桌。** 若出现「由于您长时间未操作，系统已强制您下线」，自动模式会在两帧一致且复核通过后点一次中央「确认」。文字残缺或弹窗未知时等待人工处理。助手不会代为登录或进入房间。重新进入四人牌桌后，原来的 F8 状态仍然有效。
 
 每次都在当前画面重新找按钮。同一页只点一次，页面内容明显变化后可继续点相同位置。[六张实拍样本](validation/settlement)与[回放测试](src/tests/test_settlement.py)随包提供。
 

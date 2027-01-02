@@ -7,7 +7,7 @@ import numpy as np
 from core.contracts import Board, Issue
 from recognition.choices import bright_face
 from recognition.grid import hand_grid, red_glint, reflected_face, river_grid, side_cells
-from recognition.reader import _modal
+from recognition.settlement import read_layer
 from recognition.table import _dora
 from recognition.tiles import _match, _orient, _check_bamboo
 from recognition.tracking import Timeline, _rim_score, glow_evidence
@@ -110,11 +110,11 @@ class TestGrid(unittest.TestCase):
     def test_modal_requires_both_dark_panel_and_gold_button(self):
         pic = np.zeros((1000, 1920, 3), np.uint8)
         pic[375:625, 600:1320] = (78, 45, 28)
-        self.assertFalse(_modal(pic))
+        self.assertFalse(read_layer(pic)[1])
         pic[621:675, 820:1100] = (73, 196, 235)
-        self.assertTrue(_modal(pic))
+        self.assertTrue(read_layer(pic)[1])
         pic[375:620, 600:1320] = (0, 0, 0)
-        self.assertFalse(_modal(pic))
+        self.assertFalse(read_layer(pic)[1])
 
     def test_side_bevel_never_removes_four_bamboo_column(self):
         for code in ("2s", "4s"):

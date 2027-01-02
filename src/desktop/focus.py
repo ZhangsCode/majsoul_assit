@@ -28,9 +28,9 @@ def _client(hwnd):
 
 
 def request_focus(previous):
-    """Prefer the last table. With no known table, require a unique match."""
+    """Return only the activation outcome, never another window's title or contents."""
     if QApplication.activeModalWidget() or QApplication.activePopupWidget():
-        return
+        return "助手弹窗尚未关闭"
     try:
         hwnd = previous
         if not hwnd or not _client(hwnd):
@@ -43,21 +43,28 @@ def request_focus(previous):
 
             win32gui.EnumWindows(collect, None)
             if len(candidates) != 1:
-                return
+                return "找不到可激活的雀魂窗口" if not candidates else "存在多个雀魂窗口"
             hwnd = candidates[0]
         if not _client(hwnd):
-            return
+            return "雀魂窗口已变化"
         minimized = win32gui.IsIconic(hwnd)
         if minimized:
             _show_async(hwnd, win32con.SW_RESTORE)
-        if win32gui.GetForegroundWindow() != hwnd:
+        front = win32gui.GetForegroundWindow()
+        if front != hwnd:
             try:
                 win32gui.SetForegroundWindow(hwnd)
             except win32gui.error:
-                # Ask the client's own window queue to activate it in its
-                # current size. SW_RESTORE above already requests activation.
-                if not minimized and _client(hwnd):
-                    _show_async(hwnd, win32con.SW_SHOW)
+                pass
+            # Some Windows builds return zero without setting a last error.
+            # Verify the effect even if SetForegroundWindow did not raise.
+            if not minimized and win32gui.GetForegroundWindow() != hwnd and _client(hwnd):
+                _show_async(hwnd, win32con.SW_SHOW)
+        if minimized:
+            return "已请求还原最小化窗口"
+        if win32gui.GetForegroundWindow() == hwnd:
+            return "雀魂已在前台"
+        return "切回请求暂未生效" if front else "无可用前台窗口"
     except (win32gui.error, OSError):
         # Window closed or activation declined. The next check retries.
-        return
+        return "系统暂未允许激活雀魂"

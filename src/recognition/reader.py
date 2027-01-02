@@ -8,31 +8,9 @@ from core.contracts import SEATS, Board, Discard, Issue, Layout, Observation, un
 from .actions import Buttons
 from .discards import DiscardMotion, separate_draw
 from .history import RoundMemory
-from .settlement import read_settlement
+from .settlement import read_layer
 from .table import recognize_frame
 from .tracking import Timeline, glow_evidence
-
-
-def _modal(frame):
-    """The game's dark dialog and gold button can leave all 13 tiles visible."""
-    height, width = frame.shape[:2]
-    s = min(height, width * 9 / 16)
-    x, y = width // 2, height // 2
-    dx, dy = round(s * 0.33), round(s * 0.121)
-    panel = frame[y - dy : y + dy : 4, x - dx : x + dx : 4].astype(np.int16)
-    if not panel.size:
-        return False
-    b, g, r = panel.transpose(2, 0, 1)
-    if np.mean((b < 93) & (g < 69) & (r < 65) & (b - r > 19)) < 0.76:
-        return False
-    bw = round(0.126 * s)
-    button = frame[y + round(0.121 * s) : y + round(0.17 * s) : 2, x - bw : x + bw : 2].astype(
-        np.int16
-    )
-    if not button.size:
-        return False
-    b, g, r = button.transpose(2, 0, 1)
-    return bool(np.mean((r > 170) & (r - g > 8) & (g - b > 65)) > 0.59)
 
 
 class TableReader:
@@ -137,11 +115,11 @@ class TableReader:
 
     def read_clip(self, frame: np.ndarray, stamp: float, history) -> Observation:
         if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] == 3:
-            target = read_settlement(frame)
+            target, blocked = read_layer(frame)
             if target:
                 self.reset()
                 return Observation(status=target.action, settlement=target)
-            if _modal(frame):
+            if blocked:
                 self.interrupt()
                 return Observation(status="弹窗遮挡牌桌，请手动处理", modal=True)
         try:

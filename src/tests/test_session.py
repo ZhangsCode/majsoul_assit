@@ -8,8 +8,10 @@ from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
+from desktop.capture import WindowCovered
 from desktop.session import Session
-from core.contracts import Analysis, Board, Observation
+from core.contracts import Analysis, Board, Observation, Settlement
+from recognition.settlement import OFFLINE, RETURN_TO_TABLE
 from presentation.panel import Panel
 from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QComboBox, QPushButton
@@ -225,6 +227,58 @@ class TestSession(unittest.TestCase):
         self.now += 6
         station.review()
         self.assertEqual(len(calls), 3)
+
+    def test_cover_vetoes_inflight_analysis_and_never_becomes_a_history_frame(self):
+        self.s.review()
+        self.s.set_recording(True)
+        self.s.capture_extra()
+        self.assertTrue(self.s.clip.frames)
+        epoch = self.s.epoch
+        original = self.s.grab
+        self.now += 1
+        self.s.grab = Mock(side_effect=WindowCovered)
+        self.s.capture_extra()
+        self.assertTrue(self.s.covered)
+        self.assertGreater(self.s.epoch, epoch)
+        self.assertFalse(self.s.clip.frames)
+        f = Future()
+        f.set_result("expired")
+        self.s.finish((epoch, self.now, self.rect, f))
+        self.s.sample()
+        self.assertFalse(self.s.pending or self.view.items)
+        self.s.grab = original
+        self.s.sample()
+        self.drain()
+        self.assertFalse(self.s.covered)
+        self.assertEqual(self.view.items, [self.now])
+
+    def test_offline_survives_focus_change_until_a_new_table_is_visible(self):
+        self.s.review()
+        player = StubController()
+        player.hold = lambda *args, **kwargs: None
+        self.s.player = player
+        self.s.set_automatic(True)
+
+        def finish(obs):
+            f = Future()
+            f.set_result(Analysis(obs, {"ok": False}))
+            self.s.finish((self.s.epoch, self.now, self.rect, f, self.s.grab(self.rect)))
+
+        finish(Observation(status=OFFLINE, settlement=Settlement(OFFLINE, (1, 2))))
+        self.s.invalidate()
+        finish(Observation(settlement=Settlement("结算确认", (3, 4))))
+        finish(Observation(status="等待清晰牌桌"))
+        finish(Observation(Board("123456789m1234p")))
+        self.assertTrue(self.s.offline and player.active)
+        self.assertEqual(len(player.events), 1)
+        self.assertEqual(self.view.items[-1].observation.status, RETURN_TO_TABLE)
+        finish(
+            Observation(
+                Board("123456789m1234p", seat="W", round="E", hand_number=1, remaining=68)
+            )
+        )
+        self.assertFalse(self.s.offline)
+        self.assertEqual(len(player.events), 2)
 
     def test_late_results_cannot_reappear(self):
         self.s.review()

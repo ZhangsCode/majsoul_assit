@@ -5,6 +5,7 @@ from pathlib import Path
 
 from core import APP_NAME
 from core.contracts import SEATS, Analysis, Window
+from recognition.settlement import OFFLINE, RETURN_TO_TABLE
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
@@ -444,7 +445,10 @@ class Panel(QWidget):
             self.title.setText(message)
             self.note.setText("本帧没有可用的操作建议。")
             obs = result.observation
-            if obs.settlement:
+            if message in (OFFLINE, RETURN_TO_TABLE):
+                self.last_action = ""
+                self.note.setText("请手动进入四人牌桌，助手不会代为登录或选择场次。")
+            elif obs.settlement:
                 self.last_action = ""
                 self.note.setText(
                     "按 F8 可停止自动续局。" if self.active else "仅提示，请手动点击。"

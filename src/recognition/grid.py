@@ -393,7 +393,35 @@ def river_grid(im, boxes, scale, top):
             continue
         box = (int(x) + x0, int(y) + y0, int(w), int(h))
         key = _slot(box, cx, scale, top)
-        if key is None or key in primary:
+        if key is None:
+            continue
+        if key in primary:
+            # At low resolution a bright green rim may merge with both
+            # sides of a turned declaration. Use the neutral paper only
+            # if it spans the same rows and both discarded margins glow.
+            if (
+                scale < 600
+                and key[0] in (1, 3)
+                and len(primary[key]) == 1
+                and _side_reach(w / scale, h / scale)
+            ):
+                ox, oy, ow, oh = primary[key][0]
+                left, right = box[0], box[0] + box[2]
+                if (
+                    0.061 < ow / scale < 0.088
+                    and 0.64 < w / ow < 0.86
+                    and abs(oy - box[1]) + abs(oh - h) <= 2
+                    and ox < left
+                    and right < ox + ow
+                ):
+                    edges = im[oy : oy + oh, ox : ox + ow].astype(np.int16)
+                    blue, green, red = cv2.split(edges)
+                    lit = (green > 175) & (green - red > 34) & (green - blue > 8)
+                    both = (lit[:, : left - ox].mean(axis=1) >= 0.5) & (
+                        lit[:, right - ox :].mean(axis=1) >= 0.5
+                    )
+                    if both.any():
+                        primary[key] = [box]
             continue
         seat, row, col = key
         if (seat in (1, 3) and h / scale > 0.053 and not _side_reach(w / scale, h / scale)) or (

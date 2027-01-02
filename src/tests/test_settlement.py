@@ -1,7 +1,10 @@
 """Replay anonymous result pages through the real reader, scheduler and Qt controller."""
 
+import base64
+import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -12,10 +15,11 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 from core.pipeline import Pipeline
 from desktop.autoplay import Autoplay
+from desktop.debug import Recorder, masked
 from desktop.session import Session
 from presentation.panel import Panel
 from recognition.reader import TableReader
-from recognition.settlement import read_settlement
+from recognition.settlement import OFFLINE, RETURN_TO_TABLE, read_layer, read_settlement
 from test_autoplay import LocalPad, TestPointer
 from tools.build_settlement_features import features
 
@@ -36,7 +40,65 @@ def read(path):
     return cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
 
 
+def offline(background="ranking"):
+    page = read(PAGES / (background + ".png"))
+    page[323:722, 595:1320] = read(PAGES.parent / "details" / "offline.png")
+    return page
+
+
 class SettlementVision(TestCase):
+
+    def test_offline_above_any_other_control_even_when_masked_for_replay(self):
+        for name, *_ in CASES:
+            page = offline(name)
+            for top in (0, 23):
+                for w in WIDTHS:
+                    ratio = w / 1920
+                    image = cv2.resize(
+                        page[top:],
+                        (w, round((1032 - top) * ratio)),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                    item = read_settlement(image)
+                    self.assertTrue(item and item.action == OFFLINE, (name, top, w))
+                    self.assertAlmostEqual(item.point[0], 971 * ratio, delta=5)
+                    self.assertAlmostEqual(item.point[1], (674 - top) * ratio, delta=5)
+        masked_page = masked(offline()[23:])
+        self.assertFalse(masked_page[:, :550].any() or masked_page[:, 1360:].any())
+        jpeg = cv2.imencode(".jpg", masked_page, [cv2.IMWRITE_JPEG_QUALITY, 89])[1]
+        self.assertEqual(read_settlement(cv2.imdecode(jpeg, 1)).action, OFFLINE)
+        for w, h in ((1280, 720), (1920, 1080), (2560, 1440)):
+            for margin in (0, round((1920 - 1009 * w / h) / 2)):
+                image = cv2.resize(page[23:, margin : 1920 - margin], (w, h), interpolation=3)
+                self.assertEqual(read_settlement(image).action, OFFLINE)
+
+    def test_offline_with_covered_words_button_or_an_unrelated_dialog_vetoes_the_backdrop(self):
+        source = offline()
+        for i in range(18):
+            if i == 9:  # comma
+                continue
+            x = 640 + i * 33 + (3 if i > 9 else 0)
+            missing = source.copy()
+            missing[451:504, x : x + 30] = (60, 40, 29)
+            self.assertEqual(read_layer(missing), (None, True), i)
+        for x, y, right, bottom in (
+            (625, 453, 775, 500),
+            (775, 453, 948, 500),
+            (974, 453, 1112, 500),
+            (1112, 453, 1250, 500),
+            (630, 452, 1275, 543),
+            (925, 643, 1015, 704),
+            (810, 630, 1121, 714),
+        ):
+            partial = source.copy()
+            partial[y:bottom, x:right] = (51, 32, 20)
+            self.assertEqual(read_layer(partial), (None, True), (x, y))
+            self.assertEqual(read_layer(partial[23:]), (None, True), (x, y))
+        # Older recordings covered the middle of the message with a name mask.
+        source[387:479, 928:1434] = 0
+        source[559:651, 1008:1514] = 0
+        self.assertEqual(read_layer(source[23:]), (None, True))
+
     def test_short_exposed_meld_near_confirm_with_compression_and_obstructions(self):
         # The lower lip of the tiles is still visible just below the button.
         crop = read(PAGES.parent / "details" / "end-meld.png")
@@ -236,6 +298,79 @@ class SettlementFlow(TestCase):
                 break
             QTest.qWait(5)
         self.assertFalse(self.player.busy)
+
+    def test_offline_preempts_a_queued_click_then_waits_for_a_real_table(self):
+        self.session.toggle_automatic()
+        self.sample(0)
+        self.sample(0)
+        self.live = page = offline()[23:]
+        self.commit()
+        self.assertFalse(self.pad.events)
+        self.sample(page)
+        self.assertFalse(self.player.busy)
+        self.sample(page)
+        self.assertEqual(self.panel.title.text(), OFFLINE)
+        self.commit()
+        self.assertEqual(len(self.pad.events), 2)
+        for _, x, y in self.pad.events:
+            self.assertAlmostEqual(x, 971, delta=3)
+            self.assertAlmostEqual(y, 651, delta=3)
+        for i in (page, page, 0, 0, 4, 4, 5, 5):
+            self.sample(i)
+            self.assertFalse(self.player.busy)
+        self.assertEqual(self.panel.title.text(), RETURN_TO_TABLE)
+        self.assertEqual(len(self.pad.events), 2)
+        self.assertTrue(self.player.active)
+        self.engine.decide.assert_not_called()
+
+    def test_offline_overrides_match_wait_and_rechecks_before_press(self):
+        self.session.toggle_automatic()
+        self.sample(5)
+        self.sample(5)
+        self.commit()
+        page = offline("rematch-dialog")[23:]
+        self.sample(page)
+        self.sample(page)
+        self.live = self.images[0]
+        self.commit()
+        self.assertEqual(len(self.pad.events), 2)
+        self.sample(page)
+        self.sample(page)
+        self.commit()
+        self.assertEqual(len(self.pad.events), 4)
+        self.assertAlmostEqual(self.pad.events[-1][1], 971, delta=3)
+
+    def test_offline_immediate_clip_does_not_store_the_next_sign_in_or_lobby(self):
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        recorder = Recorder(Path(root.name))
+        self.engine.config.key = "jianyang"
+        self.session.debug = recorder
+        recorder.enable(True)
+        self.session.toggle_automatic()
+        page = offline()[23:]
+        self.sample(page)
+        recorder.queue.join()
+        (path,) = recorder.stalls.clips.home.glob("*.html")
+        self.sample(page)
+        self.commit()
+        # The underlying result page is deliberately actionable if read in isolation.
+        self.sample(0)
+        self.sample(0)
+        self.session.capture_extra()
+        recorder.queue.join()
+        payload = path.read_text("utf8").split('id="data" type="application/json">')[1]
+        d = json.loads(payload.split("</script>")[0])
+        self.assertEqual(d["info"]["type"], "offline")
+        self.assertIn("强制下线", d["info"]["reason"])
+        self.assertTrue(d["end"])
+        self.assertTrue(any(e.get("press") == OFFLINE for _, e in d["events"]))
+        for _, _, jpeg in d["frames"]:
+            decoded = cv2.imdecode(np.frombuffer(base64.b64decode(jpeg), np.uint8), 1)
+            self.assertEqual(read_settlement(decoded).action, OFFLINE)
+        self.assertFalse(recorder.stalls.clips.frames)
+        self.assertFalse(recorder.errors)
+        self.session.close()
 
     def test_progress_without_stale_clicks(self):
         self.sample(0)

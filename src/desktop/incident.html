@@ -88,7 +88,7 @@ const at = t => {
   const i = frames.findIndex(f => f[0] >= t);
   return i < 0 ? frames.length-1 : i;
 };
-const marker = info.type==="capture" ? Math.max(0,frames.filter(f=>f[0]<=0).length-1) : at(0);
+const marker = ["capture","focus"].includes(info.type) ? Math.max(0,frames.filter(f=>f[0]<=0).length-1) : at(0);
 const rail = $("events"), seek = $("seek");
 let i = marker, handle = 0;
 $("date").textContent = info.time.replace("T","  ") + "　#" + info.number;

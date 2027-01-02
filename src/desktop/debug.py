@@ -11,6 +11,7 @@ from queue import Queue, Empty, Full
 from threading import RLock, Thread
 
 import cv2
+from recognition.settlement import OFFLINE, read_settlement
 
 from .incidents import ClipStore, Watchdog
 
@@ -33,6 +34,15 @@ def masked(image):
     pic = image.copy()
     h, w = pic.shape[:2]
     s = min(w * 9 / 16, h)
+    # Ranking-name masks cut through the offline notice. Preserve only the
+    # verified center of this dialog so the two full clauses remain replayable.
+    target = read_settlement(image)
+    if target and target.action == OFFLINE:
+        x, y = w // 2, h // 2
+        dx, dy = round(s * 0.34), round(s * 0.19)
+        pic[:] = 0
+        pic[y - dy : y + dy, x - dx : x + dx] = image[y - dy : y + dy, x - dx : x + dx]
+        return pic
     # Anchor side names at window edges, our and opposite names at table center.
     for x, y, dx, dy in (
         (0, 0.254, 0.203, 0.19),

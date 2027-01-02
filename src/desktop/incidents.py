@@ -14,7 +14,7 @@ from core.contracts import SEATS, unpack
 from execution.guards import ROUND_END
 from execution.visual import turn_timer
 from recognition.choices import countdown
-from recognition.settlement import MATCH
+from recognition.settlement import MATCH, OFFLINE
 
 NAME = re.compile(r"run-\d{8}-\d{12}-stall-\d{6,}\.html")
 LIMIT = 192 * 1024**2
@@ -194,10 +194,37 @@ class Watchdog:
         self.gap = None
 
     def unavailable(self, now, reason):
-        """Never retain other applications or join clips across a focus change."""
+        """Freeze only the already verified game frames. No background capture."""
         if not self.gap:
-            self.reset(reason)
+            self._save(reason)
+            self.heartbeat = None
             self.gap = now, reason
+            self.focus_count = 0
+            self.focus_status = ""
+            self.focus_saved = False
+        else:
+            self._freeze_focus(now)
+
+    def focus_attempt(self, now, outcome):
+        if not self.gap:
+            return
+        self.focus_count += 1
+        self.focus_status = outcome if isinstance(outcome, str) else "已请求切回"
+        self._freeze_focus(now)
+
+    def _freeze_focus(self, now):
+        start, reason = self.gap
+        if self.focus_saved or self.last_frame is None or now - start < 10:
+            return
+        self.focus_saved = True
+        message = reason + "超过 10 秒，保留离开前画面"
+        if self.focus_status:
+            message += " · " + self.focus_status
+        info = self.log("focus", message, now, now - start, self.engine)
+        info["since"] = self.last_frame - PRE
+        events = [*self.events, (now, dict(alert=message))]
+        self.dispatch(self.clips.save, info, events, "中断期间未截图")
+        self.dispatch(self.clips.clear)
 
     def blank(self, now):
         """Keep the last good frames if the *same foreground* client goes dark."""
@@ -378,20 +405,23 @@ class Watchdog:
                 self._save("已到录制时限")
 
     def due(self, now):
-        return self.last_frame is None or now - self.last_frame >= INTERVAL
+        return bool(self.gap) or self.last_frame is None or now - self.last_frame >= INTERVAL
 
-    def frame(self, now, image, engine):
-        if not self.due(now):
+    def frame(self, now, image, engine, confirmed_offline=False):
+        if not self.due(now) and not (confirmed_offline and now > self.last_frame):
             return
+        if self.gap:
+            start, reason = self.gap
+            self._freeze_focus(now)
+            if self.focus_count:
+                reason += f" · 请求切回 {self.focus_count} 次 · {self.focus_status}"
+            self.reset("已恢复前台")
+            if now - start >= 3:
+                self.log("gap", reason, now, now - start, engine)
         self.engine = engine
         self.heartbeat = time.monotonic()
         if self.started is None:
             self.started = self.silent_since = now
-        if self.gap:
-            start, reason = self.gap
-            if now - start >= 3:
-                self.log("gap", reason, now, now - start, engine)
-            self.gap = None
         timer = turn_timer(image) is not None
         if not timer and (countdown(image) or lone_countdown(image)):
             timer = "倒计时"
@@ -498,7 +528,15 @@ class Watchdog:
                 if page != MATCH:
                     self.matching = False
                 if changed:
-                    self.page_press = None
+                    # A transient blocker can appear for several frames after
+                    # pressing OK. Do not erase the receipt if the same page
+                    # immediately reappears, or transfer it to another page.
+                    if (
+                        page not in ("modal", self.page_press)
+                        or self.recent_press is None
+                        or now - self.recent_press > 2
+                    ):
+                        self.page_press = None
                     if self.fired.intersection({"page", "unknown"}):
                         self.away_at = self.page_at
                         self.fired.difference_update({"page", "unknown"})
@@ -507,6 +545,10 @@ class Watchdog:
             if obs.settlement:
                 self.last_board = self.last_press = self.readback = None
                 self.last_click = ""
+            if page == OFFLINE and "offline" not in self.fired:
+                self._save("检测到下线弹窗")
+                self._trigger(now, "offline", "雀魂提示长时间未操作，已强制下线", stamp)
+                self.fired.add("page")
         if prompt or draw:
             self._signal(now)
         elif live and not obs.status and b.size == 13 and self.turn is not None:

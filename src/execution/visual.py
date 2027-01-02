@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from core.contracts import bonus_faces, unpack
-from recognition.settlement import read_settlement
+from recognition.settlement import read_layer
 
 from .guards import tenpai
 
@@ -331,8 +331,11 @@ def matches(reference, current, layout, step, *, hover=False):
     ):
         return False
     h, w = current.shape[:2]
+    layer, blocked = read_layer(current)
     if step.kind == "settlement":
-        return step.matches(read_settlement(current), h)
+        return not blocked and step.matches(layer, h)
+    if blocked or layer:
+        return False
     s = min(h, w * 9 / 16)
     old = cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
     new = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)

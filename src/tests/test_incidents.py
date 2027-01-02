@@ -169,6 +169,15 @@ class TestIncidents(unittest.TestCase):
             self.feed(scene(draw=True), 7.5, 8)
         self.assertEqual([r["type"] for r in self.rows()], ["turn", "turn"])
 
+    def test_transient_dialog_does_not_erase_a_recorded_click(self):
+        ranking = Analysis(Observation(settlement=Settlement("结算确认", (10, 20))), {})
+        self.feed(ranking, 0, 2)
+        self.w.press(0.9, "结算确认", "")
+        self.feed(Analysis(Observation(modal=True), {}), 1, 2)
+        self.feed(ranking, 2, 12)
+        self.assertIn("已点结算确认", self.rows()[0]["reason"])
+        self.assertTrue(any(e.get("press") == "结算确认" for _, e in self.clip()["events"]))
+
     def test_reward_reports_whether_a_click_was_sent(self):
         page = Analysis(
             Observation(status="获得奖励", settlement=Settlement("获得奖励", (10, 20))), {}
@@ -463,6 +472,32 @@ class TestIncidents(unittest.TestCase):
         self.rec.queue.join()
         self.assertEqual(len(self.w.clips.frames), 0)
         self.assertTrue(self.clip()["end"])
+
+    def test_long_focus_loss_saves_only_verified_lead_in_without_waiting_for_return(self):
+        self.feed(scene(), 0, 18)
+        self.w.unavailable(9, "雀魂离开前台")
+        for t in (12, 15, 18):
+            self.w.focus_attempt(t, "切回请求暂未生效")
+        self.assertFalse(self.rows())
+        self.w.focus_attempt(21, "切回请求暂未生效")
+        self.assertEqual([i["type"] for i in self.rows()], ["focus"])
+        before = self.clip()
+        self.assertIn("切回请求暂未生效", before["info"]["reason"])
+        self.assertEqual(before["frames"][-1][0], -12500)
+        self.assertEqual(before["frames"][0][0], -21000)
+        self.assertTrue(before["end"])
+        self.w.check_capture(9000)
+        self.w.focus_attempt(7348, "已请求还原最小化窗口")
+        self.pic[:] = 110
+        self.feed(scene(draw=True), 7349, 7)
+        (gap,) = self.rows("gap")
+        self.assertIn("请求切回 5 次", gap["reason"])
+        self.assertEqual(gap["duration"], 7340)
+        self.assertEqual([i["type"] for i in self.rows()], ["focus", "turn"])
+        after = self.clip(1)
+        self.assertGreaterEqual(after["frames"][0][0], -3100)
+        self.assertFalse(any("前台" in e.get("alert", "") for _, e in after["events"]))
+        self.assertEqual(self.rec.errors, 0)
 
     def test_long_unchanged_table_and_ui_gap_are_distinct(self):
         self.feed(scene(), 0, 55)

@@ -49,19 +49,49 @@ class TestDeclaration(unittest.TestCase):
         raw = np.zeros((1009, 1920, 3), np.uint8)
         widths = (640, 720, 768, 800, 854, 896, 920, 960, 1024, 1080, 1152, 1200,
                   1280, 1366, 1440, 1536, 1600, 1680, 1760, 1920, 2048, 2560, 3840)
-        for sample, code in zip(np.hsplit(fixture("side-light"), 2), ("5z", "1p")):
+        samples = [*np.hsplit(fixture("side-light"), 2), fixture("right-reach-6p")]
+        for sample, code in zip(samples, ("5z", "1p", "6p")):
             raw[260:424, 1096:1236] = sample
             for width in widths:
                 k = width / 1920
                 im = cv2.resize(raw, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
-                rivers, _, _, boxes = _rivers(im, _boxes(im), 1010.264 * k, -1.182 * k, [])
-                self.assertEqual(rivers[1][-2:], ["6z", code], width)
+                rivers, _, at, boxes = _rivers(im, _boxes(im), 1010.264 * k, -1.182 * k, [])
+                previous = "9s" if code == "6p" else "6z"
+                self.assertEqual(rivers[1][-2:], [previous, code], width)
+                if code == "6p":
+                    self.assertEqual(at[1], len(rivers[1]) - 1)
                 data = dict(
                     boxes=[[width / 2 - 1010.264 * k * 0.682, 0, 0, 0]],
                     rivers=["".join(row) for row in rivers],
                     river_boxes=boxes,
+                    riichiAt=at,
                 )
                 self.assertEqual(glow_evidence(im, data), (dict(seat=1, tile=code), False), width)
+
+    def test_rotated_rim_requires_verified_declaration_tip_and_one_continuous_frame(self):
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        raw[260:424, 1096:1236] = fixture("right-reach-6p")
+        data = dict(
+            boxes=[(271, 866, 86, 135)],
+            rivers=["", "9s6p", "", "4p"],
+            river_boxes=[
+                [],
+                [(1131, 343, 70, 36), (1136, 298, 53, 44)],
+                [],
+                [(600, 411, 70, 42)],
+            ],
+        )
+        self.assertEqual(glow_evidence(raw, data), (None, True))
+        data["riichiAt"] = [None, 1, None, None]
+        self.assertEqual(glow_evidence(raw, data), (dict(seat=1, tile="6p"), False))
+        for first, last in ((265, 295), (327, 339)):
+            damaged = raw.copy()
+            damaged[first:last] = 0
+            self.assertEqual(glow_evidence(damaged, data), (None, True))
+        for p, q in (((1128, 338), (1204, 383)), ((595, 406), (675, 458))):
+            other = raw.copy()
+            cv2.rectangle(other, p, q, (138, 196, 82), 5)
+            self.assertEqual(glow_evidence(other, data), (None, True))
 
     def test_shared_rim_rejects_missing_tip_breaks_and_other_sources(self):
         raw = np.zeros((1009, 1920, 3), np.uint8)

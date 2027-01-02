@@ -4,12 +4,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from core.contracts import Analysis, Controller, Presenter
-from core.pipeline import Pipeline
+from core.contracts import Analysis, Controller, Observation, Presenter
+from core.pipeline import Pipeline, unavailable
+from recognition.settlement import OFFLINE, RETURN_TO_TABLE
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 
 from .autoplay import SAMPLE_MS as AUTO_MS
-from .capture import capture, foreground
+from .capture import WindowCovered, capture, foreground
 from .clip import RecentFrames
 
 SAMPLE_MS = 1000
@@ -61,6 +62,8 @@ class Session(QObject):
         self.epoch = 0
         self.target = None
         self.last_window = None
+        self.offline = False
+        self.covered = False
         self.fallback_at = None
         self.deal_at = None
         self.shown_at = None
@@ -135,7 +138,7 @@ class Session(QObject):
 
     def capture_extra(self):
         # Capture only. Recognition still runs once per normal analysis tick.
-        if self.closing or not self.running or self.switching:
+        if self.closing or not self.running or self.switching or self.offline:
             return
         now = self.clock()
         extra = self.watching and self.debug.stalls.due(now)
@@ -150,6 +153,9 @@ class Session(QObject):
         stamp = self.clock()
         try:
             image = self.grab(rect)
+        except WindowCovered:
+            self._covered(stamp)
+            return
         except Exception:
             image = None
         if self.locate() != rect:
@@ -279,7 +285,8 @@ class Session(QObject):
             self.focus_at = now + REFOCUS_SECONDS
         elif now >= self.focus_at and not self.switching:
             self.focus_at = now + REFOCUS_SECONDS
-            self.refocus(self.last_window)
+            outcome = self.refocus(self.last_window)
+            self._trace("focus_attempt", now, outcome)
 
     def review(self):
         if self.closing or not self.running:
@@ -288,6 +295,7 @@ class Session(QObject):
         if self.player is not None:
             self.player.review(rect)
         if rect != self.target:
+            self.covered = False
             if not rect:
                 self._trace("unavailable", self.clock(), "雀魂离开前台")
             elif self.target and rect != self.target:
@@ -308,6 +316,15 @@ class Session(QObject):
             self.view.clear()
             self.shown_at = None
 
+    def _covered(self, stamp):
+        self._trace("unavailable", stamp, "雀魂窗口被遮挡")
+        if self.covered:
+            return
+        self.covered = True
+        self.hold_input("等待遮挡消失")
+        self.invalidate()
+        self.view.status("雀魂窗口被遮挡", "遮挡期间不截图、不点击，移开后自动重新核对。")
+
     def sample(self):
         if self.closing or not self.running or self.pending or self.switching:
             return
@@ -319,6 +336,9 @@ class Session(QObject):
         epoch, stamp = self.epoch, self.clock()
         try:
             frame = self.grab(rect)
+        except WindowCovered:
+            self._covered(stamp)
+            return
         except Exception:
             frame = None
         if self.locate() != rect:
@@ -332,11 +352,15 @@ class Session(QObject):
             self.invalidate()
             self.view.status("未能读取可见牌桌", "请保持窗口可见，并完整放在一台显示器内。")
             return
-        self._capture_trace(stamp, frame)
+        self.covered = False
+        # A confirmed disconnect can briefly reveal a sign-in form. During
+        # recovery only retain a frame *after* recognizing the dialog or table.
+        if not self.offline:
+            self._capture_trace(stamp, frame)
         self.pending = True
         analyze_clip = getattr(self.pipeline, "process_clip", None)
         history = self.clip.recent(stamp) if self.recording and analyze_clip else ()
-        if self.recording:
+        if self.recording and not self.offline:
             self.clip.push(stamp, frame)
         if history:
             task = self.executor.submit(analyze_clip, frame, stamp, history)
@@ -434,6 +458,38 @@ class Session(QObject):
         original = result
         config = getattr(getattr(self.pipeline, "engine", None), "config", None)
         engine = getattr(config, "key", "")
+        if isinstance(result, Analysis):
+            obs = result.observation
+            if obs.settlement and obs.settlement.action == OFFLINE:
+                self.offline = True
+                if source and source[0] is not None:
+                    self._trace("frame", stamp, source[0], engine, True)
+            elif self.offline:
+                b = obs.board
+                if not (
+                    b
+                    and b.round
+                    and b.seat
+                    and b.hand_number
+                    and b.remaining is not None
+                    and b.size in (13, 14)
+                    and not obs.modal
+                    and not obs.settlement
+                ):
+                    self.clip.clear()
+                    self._trace("reset", RETURN_TO_TABLE)
+                    self.hold_input(RETURN_TO_TABLE)
+                    self.view.present(
+                        rect,
+                        unavailable(
+                            Observation(status=RETURN_TO_TABLE, modal=True), RETURN_TO_TABLE
+                        ),
+                    )
+                    return
+                self._trace("reset", "已回到牌桌")
+                self.offline = False
+                if source and source[0] is not None:
+                    self._capture_trace(stamp, source[0])
         if isinstance(result, Analysis) and result.observation.settlement:
             self.clip.clear()
         if isinstance(result, Analysis) and result.observation.modal:

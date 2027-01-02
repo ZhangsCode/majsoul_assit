@@ -52,16 +52,26 @@ def _pointed_rim(im, box, scale):
     return False
 
 
-def _shared_right_rim(im, current, previous, scale):
+def _shared_right_rim(im, current, previous, scale, *, declaration=False):
     """A single lit frame can extend down into the preceding right-side tile."""
     x, y, w, h = current
     px, py, pw, ph = previous
-    if not (
+    ordinary = (
         0.060 < w / scale < 0.088
         and abs(px - x) + abs(pw - w) < 0.016 * scale
         and 0.026 < (py - y) / scale < 0.046
-        and abs(py - y - h) < 0.009 * scale
-    ):
+    )
+    # A declaration is turned through 90 degrees. The rim stays centered
+    # over the column even though the visible face is narrower and taller.
+    turned = (
+        declaration
+        and 0.044 < w / scale < 0.061
+        and 0.060 < pw / scale < 0.088
+        and 0.64 < w / pw < 0.86
+        and 0.038 < (py - y) / scale < 0.058
+        and abs(px + pw / 2 - x - w / 2) < 0.010 * scale
+    )
+    if not (ordinary or turned) or abs(py - y - h) >= 0.009 * scale:
         return False
     gap = max(3, round(0.020 * scale))
     # Both rails must span the join, then disappear before the bottom
@@ -77,7 +87,14 @@ def _shared_right_rim(im, current, previous, scale):
         return False
     b, g, r = cv2.split(patch.astype(np.int16))
     lit = (g > 121) & (b > 96) & (g - r > 35) & (g - b > -21)
-    for rail in (lit[:, :gap], lit[:, -gap:]):
+    rails = [lit[:, :gap], lit[:, -gap:]]
+    if turned:
+        # Follow the narrowing sides of the rotated face only above the
+        # joint. The previous tile's printed bamboo must never count as glow.
+        right = lit[:, w + gap :].copy()
+        right[py - above :, : max(0, px + pw - x - w)] = False
+        rails[1] = right
+    for rail in rails:
         if np.any(rail[: lower - above], axis=1).mean() < 0.87:
             return False
         if np.any(rail[bottom - above :], axis=1).mean() > 0.12:
@@ -165,7 +182,13 @@ def glow_evidence(im, d):
             and (len(candidates) == 2 or candidates[2][0] <= 0.54 * score)
             and _pointed_rim(im, rects[pos], s)
             and not _pointed_rim(im, rects[pos - 1], s)
-            and _shared_right_rim(im, rects[pos], rects[pos - 1], s)
+            and _shared_right_rim(
+                im,
+                rects[pos],
+                rects[pos - 1],
+                s,
+                declaration=d.get("riichiAt", [None] * 4)[seat] == pos,
+            )
         ):
             return None, True
     return dict(seat=seat, tile=unpack(d["rivers"][seat])[-1]), False
