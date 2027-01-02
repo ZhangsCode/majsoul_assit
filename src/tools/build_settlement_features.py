@@ -50,6 +50,10 @@ def features():
         result[key] = dialog[131:173, left - 600 : right - 600]
     result["away_tail"] = dialog[173:214, 29:75]
     result["away_button"] = dialog[326:373, 300:421]
+    path = PAGES.parent / "details" / "wait-players.png"
+    text = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert text.shape == (40, 264)
+    result["wait_players"] = text
     return result
 
 

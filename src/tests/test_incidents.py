@@ -533,10 +533,26 @@ class TestIncidents(unittest.TestCase):
     def test_long_unchanged_table_and_ui_gap_are_distinct(self):
         self.feed(scene(), 0, 55)
         self.assertEqual(self.rows()[0]["type"], "table")
+        self.assertIn("等候摸牌", self.rows()[0]["reason"])
         self.w.reset("暂停")
         self.feed(scene(), 30, 2)
         self.feed(scene(), 35, 1)
         self.assertEqual(self.rows()[-1]["type"], "capture")
+
+    def test_player_wait_labels_but_does_not_suppress_or_delay_incident(self):
+        unknown = Analysis(Observation(status="等待清晰牌桌"), dict(ok=False))
+        with patch("desktop.incidents.waiting_for_players", return_value=True):
+            self.feed(unknown, 0, 31)
+        (row,) = self.rows()
+        self.assertIn("等待其他玩家确认", row["reason"])
+        self.assertLess(row["duration"], 15)
+        self.feed(scene(), 15.5, 8)
+        self.assertTrue(self.clip()["end"])
+        with patch("desktop.incidents.waiting_for_players", return_value=False):
+            self.feed(unknown, 20, 29)
+        with patch("desktop.incidents.waiting_for_players", return_value=True):
+            self.feed(unknown, 34.5, 2)
+        self.assertIn("未识别页面", self.rows()[-1]["reason"])
 
     def test_silent_guard_survives_changing_readings_and_rearms_after_input(self):
         noise = (scene(remaining=42), scene(remaining=43), Analysis(Observation(), {}))

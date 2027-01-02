@@ -52,7 +52,7 @@ def _signature(bgr):
     return (out / max(1e-6, np.linalg.norm(out))).ravel()
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=5)
 def _templates(resolution=None):
     ids, signatures = [], []
     folder = Path(__file__).parent / "templates"
@@ -198,7 +198,7 @@ def _check_bamboo(face, name, score):
             ):
                 return "9s", 0.70
         if (
-            name in ("2s", "4s")
+            name in ("2s", "4s", "2p")
             and not red.any()
             and all(q.mean() > 0.07 for q in np.array_split(stems, 4))
         ):
@@ -207,6 +207,20 @@ def _check_bamboo(face, name, score):
                 0.11 * face.shape[1] < right - left < 0.35 * face.shape[1]
                 and 0.12 * face.shape[1] < left < right < 0.88 * face.shape[1]
             ):
+                if name == "2p":
+                    # Tiny, blurred stalks can match dots. Require two dark
+                    # green segments, a central break and two bamboo readings.
+                    rows = (stems & (r < 160)).mean(axis=1)
+                    middle = rows[round(0.40 * len(rows)) : round(0.61 * len(rows))]
+                    if (
+                        middle.min() > 0.03
+                        or min(q.mean() for q in np.array_split(rows, 4)) < 0.08
+                    ):
+                        return name, score
+                    low = [_match(face, resolution=size) for size in ((12, 20), (12, 24))]
+                    if not all(n == "2s" and q >= 0.60 for n, q in low):
+                        return name, score
+                    return "2s", min(q for _, q in low)
                 return "2s", 0.68
     if name not in ("2s", "4s"):
         return name, score

@@ -365,6 +365,15 @@ def river_grid(im, boxes, scale, top):
     lo = cv2.min(b, cv2.min(g, r))
     hi = cv2.max(b, cv2.max(g, r))
     paper = ((lo >= 180) & (hi - lo < 42)).astype(np.uint8)
+    # The white core of a cyan lightning effect can connect three different
+    # discards. Cut saturated bridges only near the flash in the second pass.
+    # Keep the original BGR pixels for reading the ink and the highlight.
+    cyan = cv2.inRange(roi, (233, 243, 0), (255, 255, 197))
+    flash = None
+    if cv2.countNonZero(cyan) > 0.00026 * scale**2:
+        span = 2 * max(2, round(0.020 * scale)) + 1
+        flash = cv2.dilate(cyan, cv2.getStructuringElement(cv2.MORPH_RECT, (span, span)))
+        paper[(hi >= 241) & (flash != 0)] = 0
     _, _, regions, _ = cv2.connectedComponentsWithStats(paper, connectivity=4)
     # Preserve the original borders of single cells. Raise the threshold
     # locally only when a side pair is joined across a downsampled seam.
@@ -424,6 +433,16 @@ def river_grid(im, boxes, scale, top):
                         primary[key] = [box]
             continue
         seat, row, col = key
+        # An overexposed upright tile may leave just the narrow bevel.
+        # It cannot be an ordinary sideways discard or a complete declaration.
+        if (
+            flash is not None
+            and seat in (1, 3)
+            and w / scale <= 0.061
+            and not _side_reach(w / scale, h / scale)
+            and flash[y : y + h, x : x + w].any()
+        ):
+            continue
         if (seat in (1, 3) and h / scale > 0.053 and not _side_reach(w / scale, h / scale)) or (
             seat == 2 and h / scale > 0.050
         ):

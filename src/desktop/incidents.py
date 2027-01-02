@@ -14,7 +14,7 @@ from core.contracts import SEATS, unpack
 from execution.guards import ROUND_END
 from execution.visual import turn_timer
 from recognition.choices import countdown
-from recognition.settlement import MATCH, OFFLINE, RESUME
+from recognition.settlement import MATCH, OFFLINE, RESUME, waiting_for_players
 
 NAME = re.compile(r"run-\d{8}-\d{12}-stall-\d{6,}\.html")
 LIMIT = 192 * 1024**2
@@ -160,6 +160,8 @@ class Watchdog:
         self.silent_since = None
 
     def _at_table(self):
+        self.wait_text = 0
+        self.waiting_draw = False
         self.away_at = self.scene_at = self.scene = self.known_page = None
         self.page_press = None
         self.matching = False
@@ -390,13 +392,18 @@ class Watchdog:
                 self._trigger(now, "unknown", reason, self.away_at)
             elif not loading and self.scene_at is not None and now - self.scene_at >= stable:
                 name = self.known_page
-                if not name or (self.page == "unknown" and now - self.page_at >= 2):
+                if self.page == "unknown" and self.wait_text >= 2:
+                    message = "结算页显示「等待其他玩家确认」"
+                elif not name or (self.page == "unknown" and now - self.page_at >= 2):
                     message = "画面长时间没有变化 · 未识别页面"
                 else:
                     message = self._page_reason(name)
                 self._trigger(now, "page", message, self.scene_at)
         if self.progress_at is not None and self.page is None and now - self.progress_at >= 25:
-            self._trigger(now, "table", "牌山及四家牌河长时间没有进展", self.progress_at)
+            message = "牌山及四家牌河长时间没有进展"
+            if self.waiting_draw and self.turn is None:
+                message += " · 当前等候摸牌，未见自家操作按钮"
+            self._trigger(now, "table", message, self.progress_at)
         if self.silent_since is not None and now - self.silent_since >= SILENCE:
             self.fired.discard("idle")
             self._trigger(now, "idle", "长时间未记录到点击或立直后摸切", self.silent_since)
@@ -430,6 +437,10 @@ class Watchdog:
         # Ignore isolated sparkles. A change of page (e.g. from scores to
         # rewards) should restart the short wait, even without a known title.
         if self.away_at is not None:
+            if self.page == "unknown" and waiting_for_players(image):
+                self.wait_text += 1
+            else:
+                self.wait_text = 0
             step = max(1, image.shape[0] // 36)
             scene = cv2.resize(image[::step, ::step], (50, 28))
             if self.scene is None or cv2.absdiff(scene, self.scene).mean() > 22:
@@ -558,6 +569,13 @@ class Watchdog:
                     self._trigger(now, key, reason, stamp)
                 changed = False
                 self.fired.add("page")
+        self.waiting_draw = bool(
+            live
+            and b.size == 13
+            and not prompt
+            and not obs.status
+            and reply.get("action") == "等待"
+        )
         if prompt or draw:
             self._signal(now)
         elif live and not obs.status and b.size == 13 and self.turn is not None:

@@ -20,7 +20,14 @@ from desktop.session import Session
 from presentation.panel import Panel
 from presentation.strip import labels
 from recognition.reader import TableReader
-from recognition.settlement import OFFLINE, RESUME, RETURN_TO_TABLE, read_layer, read_settlement
+from recognition.settlement import (
+    OFFLINE,
+    RESUME,
+    RETURN_TO_TABLE,
+    read_layer,
+    read_settlement,
+    waiting_for_players,
+)
 from test_autoplay import LocalPad, TestPointer
 from tools.build_settlement_features import features
 
@@ -54,6 +61,21 @@ def away(background="ranking"):
 
 
 class SettlementVision(TestCase):
+
+    def test_waiting_text_has_no_click_target_and_requires_all_eight_glyphs(self):
+        page = np.zeros((1009, 1920, 3), np.uint8)
+        page[917:957, 1586:1850] = read(PAGES.parent / "details" / "wait-players.png")
+        for w in WIDTHS:
+            scaled = cv2.resize(page, (w, round(1009 * w / 1920)), interpolation=cv2.INTER_AREA)
+            self.assertTrue(waiting_for_players(scaled), w)
+            self.assertEqual(read_layer(scaled), (None, False))
+        for col in range(8):
+            obscured = page.copy()
+            x = 1586 + col * 33
+            obscured[917:957, x : x + 33] = 0
+            self.assertFalse(waiting_for_players(obscured))
+        for name, *_ in CASES:
+            self.assertFalse(waiting_for_players(read(PAGES / (name + ".png"))[23:]))
 
     def test_resume_uses_the_exact_notice_and_button_even_on_a_compressed_replay(self):
         for name, *_ in CASES:

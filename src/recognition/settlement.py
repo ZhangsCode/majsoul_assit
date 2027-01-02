@@ -15,6 +15,7 @@ OFFLINE = "长时间未操作 · 下线确认"
 RESUME = "恢复打牌 · 我回了"
 RETURN_TO_TABLE = "已下线 · 请手动回桌"
 _GLYPHS = {
+    "wait_players": 8,
     "idle_start": 4,
     "idle_reason": 5,
     "idle_system": 4,
@@ -276,6 +277,14 @@ class _Page:
         panel, _, _ = self.region(1240, 502, 412, 325)
         sample = cv2.resize(panel, (28, 22), interpolation=cv2.INTER_AREA)
         return Settlement(CONFIRM, ok, sample.tobytes())
+
+
+def waiting_for_players(frame):
+    """Diagnostic label only. This status text is never a click target."""
+    h, w = frame.shape[:2]
+    if h < 330 or w < 640 or not 1.4 <= w / h <= 2.5:
+        return False
+    return _Page(frame).locate("wait_players", 1718, 937, radius=80, minimum=0.78) is not None
 
 
 def read_layer(frame):

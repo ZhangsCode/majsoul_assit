@@ -124,6 +124,21 @@ class TestGrid(unittest.TestCase):
             face[:, :4] = 65
             self.assertEqual(_check_bamboo(face, "4s", 0.42)[0], code)
 
+    def test_weak_dots_do_not_become_two_bamboo_on_color_alone(self):
+        for path in FACES.glob("??.png"):
+            code = path.stem
+            if code == "2s":
+                continue
+            face = tile(code)[16:125, 3:77].copy()
+            face[:19, 57:] = 222
+            for width in (10, 12, 14, 16):
+                tiny = cv2.resize(face, (width, 2 * width), interpolation=cv2.INTER_AREA)
+                blurry = cv2.resize(tiny, (74, 74))
+                self.assertNotEqual(_check_bamboo(blurry, "2p", 0.44)[0], "2s", code)
+        stripe = np.full((74, 74, 3), 222, np.uint8)
+        stripe[:, 28:44] = (89, 141, 42)
+        self.assertEqual(_check_bamboo(stripe, "2p", 0.44), ("2p", 0.44))
+
 
 class TestRim(unittest.TestCase):
     def setUp(self):

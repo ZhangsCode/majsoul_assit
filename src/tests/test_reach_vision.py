@@ -43,6 +43,71 @@ def declaration():
 
 
 class TestDeclaration(unittest.TestCase):
+
+    def test_left_lightning_separates_rows_without_promoting_the_base_of_a_blown_out_tile(self):
+        from recognition.table import _boxes, _rivers
+
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        widths = (
+            640,
+            720,
+            768,
+            800,
+            854,
+            896,
+            920,
+            960,
+            1024,
+            1080,
+            1152,
+            1200,
+            1280,
+            1366,
+            1440,
+            1536,
+            1600,
+            1680,
+            1760,
+            1920,
+            2048,
+            2560,
+            3840,
+        )
+        expected = unpack("325z1p81m123s9p2s73m")
+        for i, crop in enumerate(np.hsplit(fixture("left-reach-3m"), 4)):
+            raw[240:520, 530:800] = crop
+            for width in widths:
+                k = width / 1920
+                image = cv2.resize(raw, (width, round(1009 * k)), interpolation=cv2.INTER_AREA)
+                warnings = []
+                rivers, _, at, boxes = _rivers(image, _boxes(image), 1010 * k, -k, warnings)
+                data = dict(
+                    boxes=[[width / 2 - 1010 * k * 0.682, 0, 0, 0]],
+                    rivers=["".join(row) for row in rivers],
+                    river_boxes=boxes,
+                    riichiAt=at,
+                )
+                glow, conflict = glow_evidence(image, data)
+                if i < 2:
+                    self.assertIsNone(glow, (i, width, rivers[3], warnings))
+                    continue
+                self.assertFalse(warnings or conflict, (i, width, warnings))
+                self.assertEqual(rivers[3], expected, (i, width))
+                self.assertEqual(at[3], 12)
+                self.assertEqual(glow, dict(seat=3, tile="3m"))
+
+    def test_ambiguous_small_declaration_is_withheld(self):
+        from recognition.table import _boxes, _rivers
+
+        raw = np.zeros((1009, 1920, 3), np.uint8)
+        raw[240:520, 530:800] = np.hsplit(fixture("left-reach-3m"), 4)[2]
+        k = 800 / 1920
+        # Fractional resampling here erases a horizontal stroke in a tighter crop.
+        image = cv2.resize(raw, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        warnings = []
+        _rivers(image, _boxes(image), 1010.264 * k, -0.632 * k, warnings)
+        self.assertIn(Issue("river", 3, (12,)), warnings)
+
     def test_one_right_rim_over_two_tiles_at_different_scales(self):
         from recognition.table import _boxes, _rivers
 
